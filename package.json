@@ -1,18 +1,24 @@
 {
   "name": "prpl3",
   "private": true,
-  "version": "0.1.0",
+  "version": "0.2.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "npm run typecheck && vite build",
+    "build": "npm run wasm:build && npm run typecheck && vite build",
+    "wasm:build": "node scripts/build-wasm.mjs",
+    "test:rust": "npm run wasm:build && node scripts/test-wasm.mjs",
     "preview": "vite preview",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "android:sync": "npm run build && cap sync android"
   },
   "dependencies": {
+    "@capacitor/android": "^9.2.0",
+    "@capacitor/core": "^9.2.0",
     "jsmediatags": "^3.9.7"
   },
   "devDependencies": {
+    "@capacitor/cli": "^9.2.0",
     "@types/node": "^22.15.30",
     "typescript": "^5.8.3",
     "vite": "^6.3.5"

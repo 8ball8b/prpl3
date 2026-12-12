@@ -2,3 +2,7 @@ node_modules
 dist
 .DS_Store
 *.local
+rust-core/target
+android/.gradle
+android/**/build
+android/.idea

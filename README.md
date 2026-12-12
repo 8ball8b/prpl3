@@ -1,32 +1,54 @@
 # prpl3
 
-A lightweight, mobile-friendly home for your own music. Import MP3s, play them in your browser, search your collection, and edit track details and artwork.
+A lightweight Android music player for your own MP3s.
 
 ## What it does
 
 - Reads title, artist, album, and embedded cover art from MP3 ID3 tags.
-- Saves imported audio and your library edits locally in IndexedDB.
+- Tracks listening time by day, artist, and album; see totals for this month or year.
+- Saves imported audio, listening history, and library edits locally in IndexedDB.
 - Lets you change a track's title, artist, album, and cover art.
-- Plays tracks with a compact player and keeps your collection searchable.
+- Plays tracks with shuffle, repeat, and saved A-B loop points.
 - Keeps the original MP3 untouched. Edited details are saved as prpl3 library data in the current browser.
 
-Your library is stored in the browser on this device. Clearing site data or using a different browser/device removes or won't include that library.
+Your library and listening history stay on this device. Clearing app data removes them.
 
-## Run locally
+## Requirements
 
-Requires Node.js 20.19+.
+- Node.js 24+
+- Rust stable with the `wasm32-unknown-unknown` target
+- JDK 21 and Android SDK (platform 37, build-tools 36)
+
+## Run in a browser
 
 ```sh
 npm install
 npm run dev
 ```
 
-To check types and create a production build:
+## Build the Android app
 
 ```sh
+rustup target add wasm32-unknown-unknown
+npm install
+npx cap add android
+npm run android:sync
+```
+
+Run `npx cap add android` once to create the native project. Open it in Android Studio, or build a debug APK from the command line:
+
+```sh
+cd android
+.\gradlew.bat assembleDebug
+```
+
+The installable debug APK is written to `android/app/build/outputs/apk/debug/app-debug.apk`.
+
+## Checks
+
+```sh
+npm run test:rust
 npm run build
 ```
 
-## Browser support
-
-Use a modern browser with IndexedDB and audio playback support. Importing and playing audio happens locally in the browser; this first version does not upload files or provide cloud sync.
+Rust handles playback-loop boundaries and credited listening-time calculations; the TypeScript UI and IndexedDB handle the app experience and local history.

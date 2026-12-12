@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">prpl3</string>
+    <string name="title_activity_main">prpl3</string>
+    <string name="package_name">com.eightball8b.prpl3</string>
+    <string name="custom_url_scheme">com.eightball8b.prpl3</string>
+</resources>
