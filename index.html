@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="theme-color" content="#08080d" />
+    <meta
+      name="description"
+      content="A personal music library that stays yours. Import, play, and organize your own music."
+    />
+    <title>prpl3 — your music, your space</title>
+  </head>
+  <body>
+    <div id="app">
+      <header class="topbar">
+        <a class="brand" href="#" aria-label="prpl3 home">
+          <span class="brand-mark" aria-hidden="true"><span></span></span>
+          <span>prpl<span class="brand-three">3</span></span>
+        </a>
+        <div class="topbar-note"><span class="status-dot"></span> Your library, on your device</div>
+      </header>
+
+      <main>
+        <section class="hero">
+          <div class="hero-copy">
+            <p class="eyebrow"><span class="eyebrow-line"></span> A quieter kind of music app</p>
+            <h1>Your music.<br /><span>Your space.</span></h1>
+            <p class="hero-description">
+              A little home for the songs you already love. No accounts, no feeds, just your collection.
+            </p>
+            <button class="button button-primary hero-import" data-action="open-import" type="button">
+              <span class="button-icon" aria-hidden="true">＋</span> Add your music
+            </button>
+            <p class="privacy-note"><span aria-hidden="true">✦</span> Your files stay on this device</p>
+          </div>
+          <div class="hero-art" aria-hidden="true">
+            <div class="orbit orbit-one"></div>
+            <div class="orbit orbit-two"></div>
+            <div class="hero-record">
+              <div class="record-grooves"></div>
+              <div class="record-label"><span class="record-dot"></span></div>
+            </div>
+            <div class="hero-sparkle sparkle-one">✳</div>
+            <div class="hero-sparkle sparkle-two">✦</div>
+            <div class="hero-caption"><span>01</span> YOUR OWN FREQUENCY</div>
+          </div>
+        </section>
+
+        <section class="library-section" aria-labelledby="library-title">
+          <div class="section-heading">
+            <div>
+              <p class="eyebrow"><span class="eyebrow-line"></span> The good stuff</p>
+              <h2 id="library-title">Your library<span class="heading-period">.</span></h2>
+            </div>
+            <span class="track-count" id="track-count">0 tracks</span>
+          </div>
+
+          <div class="library-toolbar">
+            <label class="search-box">
+              <svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="10.8" cy="10.8" r="6.8"></circle><path d="m16 16 4.5 4.5"></path></svg>
+              <input id="search-input" type="search" placeholder="Find a song, artist, album..." autocomplete="off" />
+              <kbd>/</kbd>
+            </label>
+            <button class="button button-secondary" data-action="open-import" type="button">
+              <span class="button-icon" aria-hidden="true">＋</span> Add music
+            </button>
+          </div>
+
+          <div class="library-content">
+            <div class="track-grid" id="track-grid" aria-live="polite"></div>
+            <div class="empty-state" id="empty-state">
+              <div class="empty-vinyl" aria-hidden="true"><span></span></div>
+              <p class="eyebrow">A blank canvas</p>
+              <h3>Your next favorite is waiting.</h3>
+              <p>Add MP3s from your device to start building your library.</p>
+              <button class="button button-secondary" data-action="open-import" type="button">Choose MP3 files</button>
+            </div>
+            <p class="no-results" id="no-results" hidden>No matches yet. Try another search.</p>
+            <aside class="details-panel" id="details-panel" aria-live="polite"></aside>
+          </div>
+        </section>
+
+        <section class="about-strip" aria-label="About prpl3">
+          <div class="about-icon" aria-hidden="true">✦</div>
+          <div>
+            <p class="about-title">Made for the music you keep.</p>
+            <p class="about-copy">prpl3 saves your library in this browser. Original MP3 files are never changed.</p>
+          </div>
+          <span class="about-tag">NO CLOUD. JUST YOU.</span>
+        </section>
+      </main>
+
+      <footer class="footer"><span>prpl<span class="brand-three">3</span></span><span>Stay awhile. Stay in tune.</span></footer>
+
+      <aside class="player" id="player" aria-label="Music player"></aside>
+      <div class="toast" id="toast" role="status" aria-live="polite"></div>
+      <input id="audio-input" type="file" accept=".mp3,audio/mpeg" multiple hidden />
+      <input id="cover-input" type="file" accept="image/*" hidden />
+    </div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
