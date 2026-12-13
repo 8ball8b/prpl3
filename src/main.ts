@@ -67,6 +67,7 @@ const audioInput = document.querySelector<HTMLInputElement>("#audio-input")!;
 const coverInput = document.querySelector<HTMLInputElement>("#cover-input")!;
 const searchInput = document.querySelector<HTMLInputElement>("#search-input")!;
 const nowPlayingOverlay = document.querySelector<HTMLDivElement>("#now-playing-overlay")!;
+const nowPlayingSheet = document.querySelector<HTMLElement>(".now-playing-sheet")!;
 const settingsOverlay = document.querySelector<HTMLDivElement>("#settings-overlay")!;
 const statsOverlay = document.querySelector<HTMLDivElement>("#stats-overlay")!;
 const collectionsOverlay = document.querySelector<HTMLDivElement>("#collections-overlay")!;
@@ -90,6 +91,7 @@ let rustCore: RustCore | null = null;
 let shuffleEnabled = false;
 let repeatTrack = false;
 let segmentRepeatEnabled = false;
+let loopHelpOpen = false;
 let statsPeriod: "month" | "year" = "month";
 let sleepTimerId = 0;
 let sleepAtTrackEnd = false;
@@ -769,7 +771,11 @@ function renderNowPlaying(): void {
       </button>
     </div>
     <div class="segment-loop">
-      <p class="segment-title">A–B loop</p>
+      <div class="segment-heading">
+        <p class="segment-title">A–B loop</p>
+        <button class="segment-info" type="button" data-action="toggle-loop-help" aria-label="About A–B loop" aria-expanded="${loopHelpOpen}">i</button>
+      </div>
+      <p class="segment-help" ${loopHelpOpen ? "" : "hidden"}>Set A and B to mark a section, then turn on A–B to repeat it. Points are saved for this song.</p>
       <div class="segment-controls">
         <button type="button" data-action="set-loop-start">Set A</button>
         <button type="button" data-action="set-loop-end">Set B</button>
@@ -796,14 +802,20 @@ function renderNowPlaying(): void {
 }
 
 function renderTrackDetails(track: Track): string {
+  const artists = [...new Set(tracks.map((item) => item.artist.trim()).filter(Boolean))]
+    .sort((a, b) => a.localeCompare(b));
+  const albums = [...new Set(tracks.map((item) => item.album.trim()).filter(Boolean))]
+    .sort((a, b) => a.localeCompare(b));
   return `
     <section class="track-details-section" aria-labelledby="track-details-title">
       <h2 id="track-details-title">Track details</h2>
       ${coverMarkup(track, "details-cover")}
       <form id="details-form" class="details-form">
         <label>Title<input name="title" maxlength="160" required value="${escapeHtml(track.title)}" /></label>
-        <label>Artist<input name="artist" maxlength="160" value="${escapeHtml(track.artist)}" /></label>
-        <label>Album<input name="album" maxlength="160" value="${escapeHtml(track.album)}" /></label>
+        <label>Artist<input name="artist" maxlength="160" list="artist-suggestions" value="${escapeHtml(track.artist)}" /></label>
+        <datalist id="artist-suggestions">${artists.map((artist) => `<option value="${escapeHtml(artist)}"></option>`).join("")}</datalist>
+        <label>Album<input name="album" maxlength="160" list="album-suggestions" value="${escapeHtml(track.album)}" /></label>
+        <datalist id="album-suggestions">${albums.map((album) => `<option value="${escapeHtml(album)}"></option>`).join("")}</datalist>
         <div class="details-actions">
           <button class="button button-secondary button-small" type="button" data-action="add-cover">Change cover</button>
           <button class="button button-primary button-small" type="submit">Save changes</button>
@@ -854,12 +866,16 @@ async function refreshStats(): Promise<void> {
   const periodBuckets = buckets.filter((bucket) => bucket.day.startsWith(statsPeriod === "month" ? month : year));
   const artistTotals = new Map<string, number>();
   const albumTotals = new Map<string, number>();
+  const tracksById = new Map(tracks.map((track) => [track.id, track]));
   let totalMilliseconds = 0;
 
   for (const bucket of periodBuckets) {
+    const track = tracksById.get(bucket.trackId);
+    const artist = track?.artist ?? bucket.artist;
+    const album = track?.album ?? bucket.album;
     totalMilliseconds += bucket.milliseconds;
-    artistTotals.set(bucket.artist, (artistTotals.get(bucket.artist) ?? 0) + bucket.milliseconds);
-    const albumName = `${bucket.album} · ${bucket.artist}`;
+    artistTotals.set(artist, (artistTotals.get(artist) ?? 0) + bucket.milliseconds);
+    const albumName = `${album} · ${artist}`;
     albumTotals.set(albumName, (albumTotals.get(albumName) ?? 0) + bucket.milliseconds);
   }
 
@@ -1444,6 +1460,42 @@ function closeOverlay(overlay: HTMLElement): void {
   updateOverlayState();
 }
 
+let trackMenuTouchStart: { x: number; y: number; scrollTop: number } | null = null;
+
+nowPlayingSheet.addEventListener("touchstart", (event) => {
+  if (event.touches.length !== 1) {
+    trackMenuTouchStart = null;
+    return;
+  }
+  const target = event.target;
+  if (target instanceof Element && target.closest("button, input, select, textarea, a")) {
+    trackMenuTouchStart = null;
+    return;
+  }
+  const touch = event.touches[0];
+  trackMenuTouchStart = {
+    x: touch.clientX,
+    y: touch.clientY,
+    scrollTop: nowPlayingSheet.scrollTop,
+  };
+}, { passive: true });
+
+nowPlayingSheet.addEventListener("touchend", (event) => {
+  const start = trackMenuTouchStart;
+  trackMenuTouchStart = null;
+  const touch = event.changedTouches[0];
+  if (!start || !touch) return;
+  const deltaY = touch.clientY - start.y;
+  const deltaX = touch.clientX - start.x;
+  if (start.scrollTop <= 0 && nowPlayingSheet.scrollTop <= 0 && deltaY > 90 && deltaY > Math.abs(deltaX) * 1.25) {
+    closeOverlay(nowPlayingOverlay);
+  }
+}, { passive: true });
+
+nowPlayingSheet.addEventListener("touchcancel", () => {
+  trackMenuTouchStart = null;
+}, { passive: true });
+
 async function createPlaylist(name: string): Promise<void> {
   const cleanName = name.trim();
   if (!cleanName) {
@@ -1731,6 +1783,12 @@ app.addEventListener("click", (event) => {
     cancelCrossfade();
     clearStandbyTrack();
     renderNowPlaying();
+  }
+  if (action === "toggle-loop-help") {
+    loopHelpOpen = !loopHelpOpen;
+    const help = document.querySelector<HTMLElement>(".segment-help");
+    help?.toggleAttribute("hidden", !loopHelpOpen);
+    button.setAttribute("aria-expanded", String(loopHelpOpen));
   }
   if (action === "toggle-segment-loop") toggleSegmentLoop();
   if (action === "set-loop-start") void setLoopPoint("start").catch((error: unknown) => {

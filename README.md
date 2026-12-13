@@ -5,19 +5,24 @@ A lightweight Android music player for your own MP3s.
 ## What it does
 
 - Reads title, artist, album, and embedded cover art from MP3 ID3 tags.
-- Tracks listening time by day, artist, and album; see totals for this month or year.
+- Tracks listening time by day, artist, and album; see totals for this month or year. Past listening follows each track's current artist and album while it remains in your library.
 - Saves imported audio, listening history, and library edits locally in IndexedDB.
 - Lets you change a track's title, artist, album, and cover art.
+- Suggests artist and album names already used in your library while editing track details.
 - Organizes songs into playlists, favorites, and a queue that is saved between launches.
-- Sorts the library and provides shuffle, repeat, and editable A-B loop points.
+- Sorts the library and provides shuffle, repeat, and editable A-B loop points, with an in-app explanation of loop controls.
+- Keeps the expanded Track menu scrollable and lets you dismiss it with a downward swipe from the top.
 - Supports gapless transitions, optional crossfade, a sleep timer, and dynamic volume compression.
 - Saves A and B loop points independently per track, and can restore the last track and position paused.
 - Provides Settings for accent color, interface scale, library defaults, playback preferences, and accessibility.
 - Exports and restores a JSON backup of songs, covers, playlists, and listening history.
 - Provides Android background playback and media controls when built with the included Media Session plugin.
+- Locks the Android app to portrait orientation.
 - Keeps the original MP3 untouched. Edited details are saved as prpl3 library data in the current browser.
 
 Your library and listening history stay on this device. Clearing app data removes them. The volume option uses a Web Audio dynamics compressor; it does not read or write ReplayGain metadata.
+
+Listening totals for tracks still in the library are grouped using their current artist and album details, so editing metadata updates historical grouping. If a track is removed, its saved artist and album names continue to be used for its listening history.
 
 ## Requirements
 
