@@ -58,6 +58,7 @@ const trackStoreName = "tracks";
 const listeningStoreName = "listening";
 const playlistStoreName = "playlists";
 const queueStorageKey = "prpl3-queue";
+const playbackPositionStorageKey = "prpl3-playback-position";
 const app = document.querySelector<HTMLDivElement>("#app")!;
 const grid = document.querySelector<HTMLDivElement>("#track-grid")!;
 const player = document.querySelector<HTMLElement>("#player")!;
@@ -66,6 +67,7 @@ const audioInput = document.querySelector<HTMLInputElement>("#audio-input")!;
 const coverInput = document.querySelector<HTMLInputElement>("#cover-input")!;
 const searchInput = document.querySelector<HTMLInputElement>("#search-input")!;
 const nowPlayingOverlay = document.querySelector<HTMLDivElement>("#now-playing-overlay")!;
+const settingsOverlay = document.querySelector<HTMLDivElement>("#settings-overlay")!;
 const statsOverlay = document.querySelector<HTMLDivElement>("#stats-overlay")!;
 const collectionsOverlay = document.querySelector<HTMLDivElement>("#collections-overlay")!;
 const backupInput = document.querySelector<HTMLInputElement>("#backup-input")!;
@@ -98,6 +100,34 @@ let crossfadeSeconds = [0, 3, 5, 8, 12].includes(savedCrossfadeSeconds) ? savedC
 let playbackVolume = Number.isFinite(savedPlaybackVolume) ? Math.min(1, Math.max(0, savedPlaybackVolume)) : 1;
 let normalizationEnabled = localStorage.getItem("prpl3-normalization") === "true";
 let gaplessEnabled = localStorage.getItem("prpl3-gapless") !== "false";
+const themePalettes = {
+  purple: { accent: "#a68aff", dark: "#7255c6", rgb: "166, 138, 255" },
+  blue: { accent: "#79a8ff", dark: "#4778d6", rgb: "121, 168, 255" },
+  teal: { accent: "#5bd6c2", dark: "#299d90", rgb: "91, 214, 194" },
+  rose: { accent: "#ff85b4", dark: "#d84f89", rgb: "255, 133, 180" },
+} as const;
+type ThemeName = keyof typeof themePalettes;
+const storedTheme = localStorage.getItem("prpl3-theme");
+let themeName: ThemeName = storedTheme && Object.prototype.hasOwnProperty.call(themePalettes, storedTheme)
+  ? storedTheme as ThemeName
+  : "purple";
+const storedScale = Number(localStorage.getItem("prpl3-ui-scale") ?? "110");
+let uiScale = Number.isFinite(storedScale) ? Math.round(Math.min(120, Math.max(90, storedScale)) / 5) * 5 : 110;
+let compactLibrary = localStorage.getItem("prpl3-compact-library") === "true";
+let rememberLibraryState = localStorage.getItem("prpl3-remember-library") === "true";
+let restorePlayback = localStorage.getItem("prpl3-resume-playback") === "true";
+let reduceMotion = localStorage.getItem("prpl3-reduce-motion") === "true";
+let highContrast = localStorage.getItem("prpl3-high-contrast") === "true";
+let lastPositionWrite = 0;
+const allowedSorts = ["added", "title", "artist", "album", "most-played", "favorites"];
+const storedDefaultSort = localStorage.getItem("prpl3-default-sort");
+let defaultSort = storedDefaultSort && allowedSorts.includes(storedDefaultSort) ? storedDefaultSort : "added";
+const savedSort = localStorage.getItem("prpl3-sort");
+const initialSort = rememberLibraryState && savedSort && allowedSorts.includes(savedSort) ? savedSort : defaultSort;
+document.querySelector<HTMLSelectElement>("#sort-select")!.value = initialSort;
+if (rememberLibraryState) {
+  searchInput.value = localStorage.getItem("prpl3-search") ?? "";
+}
 let crossfadeStarted = false;
 let crossfadeGeneration = 0;
 let standbyTrackId: string | null = null;
@@ -129,6 +159,121 @@ function persistQueue(): void {
 }
 
 queueTrackIds = loadQueue();
+
+function applyAppearanceSettings(): void {
+  const palette = themePalettes[themeName];
+  const root = document.documentElement;
+  root.style.setProperty("--purple", palette.accent);
+  root.style.setProperty("--violet", palette.dark);
+  root.style.setProperty("--accent", palette.accent);
+  root.style.setProperty("--accent-dark", palette.dark);
+  root.style.setProperty("--accent-rgb", palette.rgb);
+  root.style.zoom = String(uiScale / 100);
+  root.style.setProperty("--overlay-height", `${10000 / uiScale}dvh`);
+  document.body.classList.toggle("compact-library", compactLibrary);
+  document.body.classList.toggle("reduce-motion", reduceMotion);
+  document.body.classList.toggle("high-contrast", highContrast);
+}
+
+function renderSettings(): void {
+  document.querySelector<HTMLSelectElement>("#theme-color-select")!.value = themeName;
+  document.querySelector<HTMLInputElement>("#ui-scale")!.value = String(uiScale);
+  document.querySelector<HTMLOutputElement>("#ui-scale-value")!.value = `${uiScale}%`;
+  document.querySelector<HTMLInputElement>("#compact-library-toggle")!.checked = compactLibrary;
+  document.querySelector<HTMLSelectElement>("#settings-sort-select")!.value = defaultSort;
+  document.querySelector<HTMLInputElement>("#remember-library-toggle")!.checked = rememberLibraryState;
+  document.querySelector<HTMLInputElement>("#resume-playback-toggle")!.checked = restorePlayback;
+  document.querySelector<HTMLSelectElement>("#settings-crossfade-select")!.value = String(crossfadeSeconds);
+  document.querySelector<HTMLInputElement>("#normalization-toggle")!.checked = normalizationEnabled;
+  document.querySelector<HTMLInputElement>("#gapless-toggle")!.checked = gaplessEnabled;
+  document.querySelector<HTMLInputElement>("#reduce-motion-toggle")!.checked = reduceMotion;
+  document.querySelector<HTMLInputElement>("#high-contrast-toggle")!.checked = highContrast;
+}
+
+function persistPlaybackPosition(force = false): void {
+  if (!restorePlayback || !currentTrackId || !Number.isFinite(audio.currentTime)) return;
+  const now = Date.now();
+  if (!force && now - lastPositionWrite < 3000) return;
+  try {
+    localStorage.setItem(playbackPositionStorageKey, JSON.stringify({
+      trackId: currentTrackId,
+      position: audio.currentTime,
+    }));
+    lastPositionWrite = now;
+  } catch (error) {
+    showToast(`Couldn't save playback position: ${error instanceof Error ? error.message : "storage error"}`, true);
+  }
+}
+
+async function restorePlaybackPosition(): Promise<void> {
+  if (!restorePlayback) return;
+  const raw = localStorage.getItem(playbackPositionStorageKey);
+  if (!raw) return;
+
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    localStorage.removeItem(playbackPositionStorageKey);
+    showToast("Saved playback position was invalid and has been cleared.", true);
+    return;
+  }
+  if (!parsed || typeof parsed !== "object") {
+    localStorage.removeItem(playbackPositionStorageKey);
+    showToast("Saved playback position was invalid and has been cleared.", true);
+    return;
+  }
+  const saved = parsed as { trackId?: unknown; position?: unknown };
+  if (typeof saved.trackId !== "string" || typeof saved.position !== "number"
+    || !Number.isFinite(saved.position) || saved.position < 0) {
+    localStorage.removeItem(playbackPositionStorageKey);
+    showToast("Saved playback position was invalid and has been cleared.", true);
+    return;
+  }
+  const track = tracks.find((item) => item.id === saved.trackId);
+  if (!track) {
+    localStorage.removeItem(playbackPositionStorageKey);
+    showToast("The saved track is no longer in your library.", true);
+    return;
+  }
+
+  currentTrackId = track.id;
+  currentAudioUrl = URL.createObjectURL(track.audio);
+  audio.src = currentAudioUrl;
+  try {
+    await new Promise<void>((resolve, reject) => {
+      const cleanup = () => {
+        audio.removeEventListener("loadedmetadata", onLoaded);
+        audio.removeEventListener("error", onError);
+      };
+      const onLoaded = () => {
+        cleanup();
+        resolve();
+      };
+      const onError = () => {
+        cleanup();
+        reject(audio.error ?? new Error("The saved track could not be loaded."));
+      };
+      audio.addEventListener("loadedmetadata", onLoaded, { once: true });
+      audio.addEventListener("error", onError, { once: true });
+      audio.load();
+    });
+  } catch (error) {
+    currentTrackId = null;
+    audio.removeAttribute("src");
+    audio.load();
+    if (currentAudioUrl) URL.revokeObjectURL(currentAudioUrl);
+    currentAudioUrl = null;
+    throw error;
+  }
+  const lastPlayableTime = Number.isFinite(audio.duration) ? Math.max(0, audio.duration - 0.1) : saved.position;
+  audio.currentTime = Math.min(saved.position, lastPlayableTime);
+  lastPositionWrite = Date.now();
+  renderLibrary();
+  renderPlayer();
+  await updateMediaMetadata();
+  await updateMediaPlaybackState("paused");
+}
 
 function openDatabase(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
@@ -533,7 +678,10 @@ function renderCollections(): void {
           if (!track) return "";
           return `<div class="collection-track">
             <span>${escapeHtml(track.title)} <small>${escapeHtml(track.artist)}</small></span>
-            <button type="button" class="track-action" data-action="remove-from-playlist" data-playlist-id="${escapeHtml(playlist.id)}" data-id="${escapeHtml(track.id)}" aria-label="Remove ${escapeHtml(track.title)} from playlist">×</button>
+            <div class="collection-track-actions">
+              <button type="button" class="track-action" data-action="remove-from-playlist" data-playlist-id="${escapeHtml(playlist.id)}" data-id="${escapeHtml(track.id)}" aria-label="Remove ${escapeHtml(track.title)} from playlist">×</button>
+              <button type="button" class="remove-from-library" data-action="remove-track" data-id="${escapeHtml(track.id)}" aria-label="Remove ${escapeHtml(track.title)} from library">Remove from library</button>
+            </div>
           </div>`;
         }).join("")}</div>`
         : "";
@@ -560,6 +708,7 @@ function renderCollections(): void {
           <button type="button" class="track-action" data-action="move-queue" data-index="${index}" data-direction="-1" aria-label="Move ${escapeHtml(track.title)} up" ${index === 0 ? "disabled" : ""}>↑</button>
           <button type="button" class="track-action" data-action="move-queue" data-index="${index}" data-direction="1" aria-label="Move ${escapeHtml(track.title)} down" ${index === queue.length - 1 ? "disabled" : ""}>↓</button>
           <button type="button" class="track-action" data-action="remove-queue-track" data-index="${index}" aria-label="Remove ${escapeHtml(track.title)} from queue">×</button>
+          <button type="button" class="remove-from-library" data-action="remove-track" data-id="${escapeHtml(track.id)}" aria-label="Remove ${escapeHtml(track.title)} from library">Remove from library</button>
         </div>
       </div>`).join("")
     : `<p class="collection-empty">Queue is empty.</p>`;
@@ -638,24 +787,31 @@ function renderNowPlaying(): void {
         <option value="60" ${sleepTimerMinutes === 60 ? "selected" : ""}>60 minutes</option>
       </select>
     </label>
-    <label class="sleep-timer-control">Crossfade
-      <select id="crossfade-select" aria-label="Crossfade duration">
-        ${[0, 3, 5, 8, 12].map((seconds) => `<option value="${seconds}" ${crossfadeSeconds === seconds ? "selected" : ""}>${seconds === 0 ? "Off" : `${seconds} sec`}</option>`).join("")}
-      </select>
-    </label>
-    <label class="normalization-control">
-      <input id="normalization-toggle" type="checkbox" ${normalizationEnabled ? "checked" : ""} />
-      Dynamic volume normalization
-    </label>
-    <label class="normalization-control">
-      <input id="gapless-toggle" type="checkbox" ${gaplessEnabled ? "checked" : ""} />
-      Gapless transition
-    </label>
     <label class="sleep-timer-control">Volume
       <input id="volume-control" type="range" min="0" max="1" step="0.01" value="${playbackVolume}" aria-label="Playback volume" />
     </label>
+    ${renderTrackDetails(track)}
   `;
   updateProgress();
+}
+
+function renderTrackDetails(track: Track): string {
+  return `
+    <section class="track-details-section" aria-labelledby="track-details-title">
+      <h2 id="track-details-title">Track details</h2>
+      ${coverMarkup(track, "details-cover")}
+      <form id="details-form" class="details-form">
+        <label>Title<input name="title" maxlength="160" required value="${escapeHtml(track.title)}" /></label>
+        <label>Artist<input name="artist" maxlength="160" value="${escapeHtml(track.artist)}" /></label>
+        <label>Album<input name="album" maxlength="160" value="${escapeHtml(track.album)}" /></label>
+        <div class="details-actions">
+          <button class="button button-secondary button-small" type="button" data-action="add-cover">Change cover</button>
+          <button class="button button-primary button-small" type="submit">Save changes</button>
+        </div>
+      </form>
+      <p class="details-file">Original file <span>${escapeHtml(track.fileName)}</span></p>
+    </section>
+  `;
 }
 
 function formatTime(seconds: number): string {
@@ -731,9 +887,9 @@ function updateProgress(): void {
 function updateCurrentTrack(trackId: string): void {
   if (currentTrackId !== trackId) segmentRepeatEnabled = false;
   currentTrackId = trackId;
+  persistPlaybackPosition(true);
   renderLibrary();
   renderPlayer();
-  renderDetails();
 }
 
 function recordTrackPlay(trackId: string): void {
@@ -1050,31 +1206,6 @@ async function importFiles(files: FileList | null): Promise<void> {
   if (saveError && imported === 0) showToast(saveError, true);
 }
 
-function renderDetails(): void {
-  const track = selectedTrack();
-  const panel = document.querySelector<HTMLDivElement>("#details-panel")!;
-  if (!track) {
-    panel.innerHTML = "";
-    return;
-  }
-
-  panel.innerHTML = `
-    <div class="details-heading"><span class="eyebrow">Track details</span></div>
-    ${coverMarkup(track, "details-cover")}
-    <form id="details-form" class="details-form">
-      <label>Title<input name="title" maxlength="160" required value="${escapeHtml(track.title)}" /></label>
-      <label>Artist<input name="artist" maxlength="160" value="${escapeHtml(track.artist)}" /></label>
-      <label>Album<input name="album" maxlength="160" value="${escapeHtml(track.album)}" /></label>
-      <div class="details-actions">
-        <button class="button button-secondary button-small" type="button" data-action="add-cover">Change cover</button>
-        <button class="button button-primary button-small" type="submit">Save changes</button>
-      </div>
-    </form>
-    <p class="details-file">Original file <span>${escapeHtml(track.fileName)}</span></p>
-    <button class="remove-track" type="button" data-action="remove-track" data-id="${escapeHtml(track.id)}">Remove from library</button>
-  `;
-}
-
 async function saveDetails(form: HTMLFormElement): Promise<void> {
   const track = selectedTrack();
   if (!track) return;
@@ -1094,7 +1225,7 @@ async function saveDetails(form: HTMLFormElement): Promise<void> {
   };
   await saveTrack(updatedTrack);
   await refreshTracks();
-  renderDetails();
+  renderNowPlaying();
   showToast("Track details saved in your library.");
 }
 
@@ -1107,7 +1238,7 @@ async function changeCover(file: File | undefined): Promise<void> {
   }
   await saveTrack({ ...track, cover: file });
   await refreshTracks();
-  renderDetails();
+  renderNowPlaying();
   showToast("Cover art updated.");
 }
 
@@ -1119,13 +1250,13 @@ async function removeTrack(trackId: string): Promise<void> {
     cancelCrossfade();
     clearStandbyTrack();
   }
+  if (currentTrackId === trackId) localStorage.removeItem(playbackPositionStorageKey);
   queueTrackIds = queueTrackIds.filter((id) => id !== trackId);
   persistQueue();
   playbackHistory = playbackHistory.filter((id) => id !== trackId);
   playlists = playlists.map((playlist) => ({ ...playlist, trackIds: playlist.trackIds.filter((id) => id !== trackId) }));
   await Promise.all(playlists.map(savePlaylist));
   await refreshTracks();
-  renderDetails();
   showToast(`Removed ${track.title} from your library.`);
 }
 
@@ -1270,14 +1401,13 @@ async function restoreBackup(file: File | undefined): Promise<void> {
     transaction.onerror = () => reject(transaction.error ?? new Error("The backup could not be restored."));
   });
   await refreshTracks();
-  renderDetails();
   showToast(`Restored ${restoredTracks.length} songs and ${restoredPlaylists.length} playlists.`);
 }
 
 function updateOverlayState(): void {
   document.body.classList.toggle(
     "overlay-open",
-    !nowPlayingOverlay.hidden || !statsOverlay.hidden || !collectionsOverlay.hidden,
+    !nowPlayingOverlay.hidden || !settingsOverlay.hidden || !statsOverlay.hidden || !collectionsOverlay.hidden,
   );
 }
 
@@ -1294,6 +1424,12 @@ function openStats(): void {
   void flushListening().then(refreshStats).catch((error: unknown) => {
     showToast(`Couldn't load listening stats: ${error instanceof Error ? error.message : "storage error"}`, true);
   });
+}
+
+function openSettings(): void {
+  renderSettings();
+  settingsOverlay.hidden = false;
+  updateOverlayState();
 }
 
 function openCollections(trackIdToAdd: string | null = null): void {
@@ -1442,23 +1578,15 @@ async function setLoopPoint(point: "start" | "end"): Promise<void> {
 
   const position = rustCore.clampLoopPoint(audio.currentTime, audio.duration);
   if (point === "start") {
-    const invalidEnd = track.loopEnd !== null && track.loopEnd <= position;
-    await saveTrack({ ...track, loopStart: position, loopEnd: invalidEnd ? null : track.loopEnd });
-    if (invalidEnd) segmentRepeatEnabled = false;
+    await saveTrack({ ...track, loopStart: position });
   } else {
-    if (track.loopStart === null) {
-      showToast("Set A before setting B.", true);
-      return;
-    }
-    if (position <= track.loopStart) {
-      showToast("Point B must be after point A.", true);
-      return;
-    }
     await saveTrack({ ...track, loopEnd: position });
   }
 
+  const loopStart = point === "start" ? position : track.loopStart;
+  const loopEnd = point === "end" ? position : track.loopEnd;
+  if (loopStart !== null && loopEnd !== null && loopEnd <= loopStart) segmentRepeatEnabled = false;
   await refreshTracks();
-  renderDetails();
   showToast(`Loop point ${point === "start" ? "A" : "B"} set at ${formatTime(position)}.`);
 }
 
@@ -1538,6 +1666,8 @@ app.addEventListener("click", (event) => {
   if (action === "open-import") audioInput.click();
   if (action === "open-player") openNowPlaying();
   if (action === "close-player") closeOverlay(nowPlayingOverlay);
+  if (action === "open-settings") openSettings();
+  if (action === "close-settings") closeOverlay(settingsOverlay);
   if (action === "open-stats") openStats();
   if (action === "close-stats") closeOverlay(statsOverlay);
   if (action === "open-collections") openCollections();
@@ -1620,6 +1750,7 @@ app.addEventListener("click", (event) => {
 app.addEventListener("click", (event) => {
   const target = event.target;
   if (target === nowPlayingOverlay) closeOverlay(nowPlayingOverlay);
+  if (target === settingsOverlay) closeOverlay(settingsOverlay);
   if (target === statsOverlay) closeOverlay(statsOverlay);
   if (target === collectionsOverlay) closeOverlay(collectionsOverlay);
   const periodButton = (target as HTMLElement).closest<HTMLButtonElement>("[data-period]");
@@ -1650,8 +1781,89 @@ coverInput.addEventListener("change", () => {
   });
 });
 
-searchInput.addEventListener("input", renderLibrary);
-document.querySelector<HTMLSelectElement>("#sort-select")!.addEventListener("change", renderLibrary);
+searchInput.addEventListener("input", () => {
+  if (rememberLibraryState) localStorage.setItem("prpl3-search", searchInput.value);
+  renderLibrary();
+});
+document.querySelector<HTMLSelectElement>("#sort-select")!.addEventListener("change", () => {
+  if (rememberLibraryState) localStorage.setItem("prpl3-sort", document.querySelector<HTMLSelectElement>("#sort-select")!.value);
+  renderLibrary();
+});
+
+settingsOverlay.addEventListener("input", (event) => {
+  const input = event.target;
+  if (!(input instanceof HTMLInputElement) || input.id !== "ui-scale") return;
+  uiScale = Number(input.value);
+  document.querySelector<HTMLOutputElement>("#ui-scale-value")!.value = `${uiScale}%`;
+  localStorage.setItem("prpl3-ui-scale", String(uiScale));
+  applyAppearanceSettings();
+});
+
+settingsOverlay.addEventListener("change", (event) => {
+  const target = event.target;
+  if (target instanceof HTMLSelectElement && target.id === "theme-color-select") {
+    if (!Object.prototype.hasOwnProperty.call(themePalettes, target.value)) return;
+    themeName = target.value as ThemeName;
+    localStorage.setItem("prpl3-theme", themeName);
+    applyAppearanceSettings();
+    showToast(`${target.options[target.selectedIndex].text} theme applied.`);
+  }
+  if (target instanceof HTMLSelectElement && target.id === "settings-sort-select") {
+    defaultSort = target.value;
+    localStorage.setItem("prpl3-default-sort", defaultSort);
+    if (!rememberLibraryState) {
+      document.querySelector<HTMLSelectElement>("#sort-select")!.value = defaultSort;
+      renderLibrary();
+    }
+  }
+  if (target instanceof HTMLInputElement && target.id === "compact-library-toggle") {
+    compactLibrary = target.checked;
+    localStorage.setItem("prpl3-compact-library", String(compactLibrary));
+    applyAppearanceSettings();
+  }
+  if (target instanceof HTMLInputElement && target.id === "remember-library-toggle") {
+    rememberLibraryState = target.checked;
+    localStorage.setItem("prpl3-remember-library", String(rememberLibraryState));
+    if (rememberLibraryState) {
+      localStorage.setItem("prpl3-search", searchInput.value);
+      localStorage.setItem("prpl3-sort", document.querySelector<HTMLSelectElement>("#sort-select")!.value);
+    } else {
+      localStorage.removeItem("prpl3-search");
+      localStorage.removeItem("prpl3-sort");
+    }
+  }
+  if (target instanceof HTMLInputElement && target.id === "resume-playback-toggle") {
+    restorePlayback = target.checked;
+    localStorage.setItem("prpl3-resume-playback", String(restorePlayback));
+    if (restorePlayback) persistPlaybackPosition(true);
+    else localStorage.removeItem(playbackPositionStorageKey);
+  }
+  if (target instanceof HTMLSelectElement && target.id === "settings-crossfade-select") {
+    crossfadeSeconds = [0, 3, 5, 8, 12].includes(Number(target.value)) ? Number(target.value) : 0;
+    localStorage.setItem("prpl3-crossfade-seconds", String(crossfadeSeconds));
+    cancelCrossfade();
+    clearStandbyTrack();
+  }
+  if (target instanceof HTMLInputElement && target.id === "normalization-toggle") {
+    normalizationEnabled = target.checked;
+    localStorage.setItem("prpl3-normalization", String(normalizationEnabled));
+    for (const element of audioSources.keys()) connectAudioElement(element);
+  }
+  if (target instanceof HTMLInputElement && target.id === "gapless-toggle") {
+    gaplessEnabled = target.checked;
+    localStorage.setItem("prpl3-gapless", String(gaplessEnabled));
+  }
+  if (target instanceof HTMLInputElement && target.id === "reduce-motion-toggle") {
+    reduceMotion = target.checked;
+    localStorage.setItem("prpl3-reduce-motion", String(reduceMotion));
+    applyAppearanceSettings();
+  }
+  if (target instanceof HTMLInputElement && target.id === "high-contrast-toggle") {
+    highContrast = target.checked;
+    localStorage.setItem("prpl3-high-contrast", String(highContrast));
+    applyAppearanceSettings();
+  }
+});
 
 app.addEventListener("submit", (event) => {
   const form = event.target;
@@ -1671,12 +1883,13 @@ app.addEventListener("submit", (event) => {
     showToast(`Couldn't save track details: ${error instanceof Error ? error.message : "storage error"}`, true);
   });
 
-  backupInput.addEventListener("change", () => {
-    void restoreBackup(backupInput.files?.[0]).catch((error: unknown) => {
-      showToast(`Couldn't restore backup: ${error instanceof Error ? error.message : "invalid backup"}`, true);
-    }).finally(() => {
-      backupInput.value = "";
-    });
+});
+
+backupInput.addEventListener("change", () => {
+  void restoreBackup(backupInput.files?.[0]).catch((error: unknown) => {
+    showToast(`Couldn't restore backup: ${error instanceof Error ? error.message : "invalid backup"}`, true);
+  }).finally(() => {
+    backupInput.value = "";
   });
 });
 
@@ -1697,6 +1910,7 @@ for (const mediaElement of [audio, standbyAudio]) {
   mediaElement.addEventListener("timeupdate", () => {
     if (mediaElement !== audio) return;
     sampleListeningTime();
+    persistPlaybackPosition();
     const track = selectedTrack();
     if (
       segmentRepeatEnabled
@@ -1732,6 +1946,7 @@ for (const mediaElement of [audio, standbyAudio]) {
     if (mediaElement !== audio) return;
     if (crossfadeStarted) cancelCrossfade();
     sampleListeningTime(true);
+    persistPlaybackPosition(true);
     lastListenSample = null;
     void flushListening();
     renderPlayer();
@@ -1742,7 +1957,10 @@ for (const mediaElement of [audio, standbyAudio]) {
     if (mediaElement === audio) lastListenSample = null;
   });
   mediaElement.addEventListener("seeked", () => {
-    if (mediaElement === audio) sampleListeningTime();
+    if (mediaElement === audio) {
+      sampleListeningTime();
+      persistPlaybackPosition(true);
+    }
   });
   mediaElement.addEventListener("ended", () => {
     if (mediaElement !== audio) return;
@@ -1777,25 +1995,6 @@ document.querySelector<HTMLSelectElement>("#now-playing-content")!.addEventListe
   const target = event.target;
   if (!(target instanceof HTMLSelectElement)) return;
   if (target.id === "sleep-timer-select") startSleepTimer(Number(target.value));
-  if (target.id === "crossfade-select") {
-    crossfadeSeconds = [0, 3, 5, 8, 12].includes(Number(target.value)) ? Number(target.value) : 0;
-    localStorage.setItem("prpl3-crossfade-seconds", String(crossfadeSeconds));
-    cancelCrossfade();
-    clearStandbyTrack();
-    renderNowPlaying();
-    showToast(crossfadeSeconds ? `Crossfade set to ${crossfadeSeconds} seconds.` : "Crossfade turned off.");
-  }
-  if (target.id === "normalization-toggle" && target instanceof HTMLInputElement) {
-    normalizationEnabled = target.checked;
-    localStorage.setItem("prpl3-normalization", String(normalizationEnabled));
-    for (const element of audioSources.keys()) connectAudioElement(element);
-    showToast(normalizationEnabled ? "Dynamic volume normalization enabled." : "Dynamic volume normalization disabled.");
-  }
-  if (target.id === "gapless-toggle" && target instanceof HTMLInputElement) {
-    gaplessEnabled = target.checked;
-    localStorage.setItem("prpl3-gapless", String(gaplessEnabled));
-    showToast(gaplessEnabled ? "Gapless transition enabled." : "Gapless transition disabled.");
-  }
 });
 
 document.addEventListener("keydown", (event) => {
@@ -1805,6 +2004,7 @@ document.addEventListener("keydown", (event) => {
   }
   if (event.key === "Escape") {
     if (!nowPlayingOverlay.hidden) closeOverlay(nowPlayingOverlay);
+    else if (!settingsOverlay.hidden) closeOverlay(settingsOverlay);
     else if (!statsOverlay.hidden) closeOverlay(statsOverlay);
     else if (!collectionsOverlay.hidden) closeOverlay(collectionsOverlay);
     else if (document.activeElement === searchInput) {
@@ -1820,14 +2020,21 @@ window.setInterval(() => {
 }, 12000);
 window.addEventListener("pagehide", () => {
   sampleListeningTime(true);
+  persistPlaybackPosition(true);
   void flushListening();
 });
+
+applyAppearanceSettings();
 
 async function initialize(): Promise<void> {
   try {
     rustCore = await loadRustCore();
     await refreshTracks();
-    renderDetails();
+    try {
+      await restorePlaybackPosition();
+    } catch (error) {
+      showToast(`Couldn't restore playback position: ${error instanceof Error ? error.message : "audio load failed"}`, true);
+    }
     await registerMediaControls();
   } catch (error) {
     showToast(`Couldn't initialize playback: ${error instanceof Error ? error.message : "storage or media controls are unavailable"}`, true);

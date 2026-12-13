@@ -18,6 +18,7 @@
           <span>prpl<span class="brand-three">3</span></span>
         </div>
         <div class="topbar-actions">
+          <button class="button button-secondary button-small" data-action="open-settings" type="button">Settings</button>
           <button class="button button-secondary button-small" data-action="open-stats" type="button">Stats</button>
           <button class="button button-secondary button-small" data-action="open-collections" type="button">Playlists &amp; queue</button>
         </div>
@@ -62,7 +63,6 @@
               <button class="button button-secondary" data-action="open-import" type="button">Choose MP3 files</button>
             </div>
             <p class="no-results" id="no-results" hidden>No matches.</p>
-            <aside class="details-panel" id="details-panel" aria-live="polite"></aside>
           </div>
         </section>
       </main>
@@ -72,6 +72,66 @@
         <section class="now-playing-sheet" role="dialog" aria-modal="true" aria-label="Now playing">
           <button class="overlay-close" data-action="close-player" type="button" aria-label="Close player">⌄</button>
           <div id="now-playing-content"></div>
+        </section>
+      </div>
+      <div class="overlay" id="settings-overlay" hidden>
+        <section class="settings-sheet" role="dialog" aria-modal="true" aria-labelledby="settings-title">
+          <div class="overlay-heading">
+            <h2 id="settings-title">Settings</h2>
+            <button class="overlay-close" data-action="close-settings" type="button" aria-label="Close settings">×</button>
+          </div>
+          <section class="settings-group">
+            <h3>Appearance</h3>
+            <label class="settings-row">Theme color
+              <select id="theme-color-select" aria-label="Theme color">
+                <option value="purple">Purple</option>
+                <option value="blue">Blue</option>
+                <option value="teal">Teal</option>
+                <option value="rose">Rose</option>
+              </select>
+            </label>
+            <label class="settings-row settings-scale">Interface size
+              <span class="settings-scale-control">
+                <input id="ui-scale" type="range" min="90" max="120" step="5" aria-label="Interface size" />
+                <output id="ui-scale-value" for="ui-scale">110%</output>
+              </span>
+            </label>
+            <label class="settings-toggle"><input id="compact-library-toggle" type="checkbox" /> Compact track list</label>
+          </section>
+          <section class="settings-group">
+            <h3>Library</h3>
+            <label class="settings-row">Default sort
+              <select id="settings-sort-select" aria-label="Default library sort">
+                <option value="added">Recently added</option>
+                <option value="title">Title</option>
+                <option value="artist">Artist</option>
+                <option value="album">Album</option>
+                <option value="most-played">Most played</option>
+                <option value="favorites">Favorites first</option>
+              </select>
+            </label>
+            <label class="settings-toggle"><input id="remember-library-toggle" type="checkbox" /> Remember search and sort</label>
+          </section>
+          <section class="settings-group">
+            <h3>Playback</h3>
+            <label class="settings-toggle"><input id="resume-playback-toggle" type="checkbox" /> Restore last track and position (paused)</label>
+            <label class="settings-row">Crossfade
+              <select id="settings-crossfade-select" aria-label="Crossfade duration">
+                <option value="0">Off</option>
+                <option value="3">3 sec</option>
+                <option value="5">5 sec</option>
+                <option value="8">8 sec</option>
+                <option value="12">12 sec</option>
+              </select>
+            </label>
+            <label class="settings-toggle"><input id="normalization-toggle" type="checkbox" /> Dynamic volume compression</label>
+            <label class="settings-toggle"><input id="gapless-toggle" type="checkbox" /> Gapless transition</label>
+          </section>
+          <section class="settings-group">
+            <h3>Accessibility</h3>
+            <label class="settings-toggle"><input id="reduce-motion-toggle" type="checkbox" /> Reduce motion</label>
+            <label class="settings-toggle"><input id="high-contrast-toggle" type="checkbox" /> High contrast</label>
+          </section>
         </section>
       </div>
       <div class="overlay" id="stats-overlay" hidden>

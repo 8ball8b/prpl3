@@ -11,6 +11,8 @@ A lightweight Android music player for your own MP3s.
 - Organizes songs into playlists, favorites, and a queue that is saved between launches.
 - Sorts the library and provides shuffle, repeat, and editable A-B loop points.
 - Supports gapless transitions, optional crossfade, a sleep timer, and dynamic volume compression.
+- Saves A and B loop points independently per track, and can restore the last track and position paused.
+- Provides Settings for accent color, interface scale, library defaults, playback preferences, and accessibility.
 - Exports and restores a JSON backup of songs, covers, playlists, and listening history.
 - Provides Android background playback and media controls when built with the included Media Session plugin.
 - Keeps the original MP3 untouched. Edited details are saved as prpl3 library data in the current browser.
