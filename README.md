@@ -8,10 +8,14 @@ A lightweight Android music player for your own MP3s.
 - Tracks listening time by day, artist, and album; see totals for this month or year.
 - Saves imported audio, listening history, and library edits locally in IndexedDB.
 - Lets you change a track's title, artist, album, and cover art.
-- Plays tracks with shuffle, repeat, and saved A-B loop points.
+- Organizes songs into playlists, favorites, and a queue that is saved between launches.
+- Sorts the library and provides shuffle, repeat, and editable A-B loop points.
+- Supports gapless transitions, optional crossfade, a sleep timer, and dynamic volume compression.
+- Exports and restores a JSON backup of songs, covers, playlists, and listening history.
+- Provides Android background playback and media controls when built with the included Media Session plugin.
 - Keeps the original MP3 untouched. Edited details are saved as prpl3 library data in the current browser.
 
-Your library and listening history stay on this device. Clearing app data removes them.
+Your library and listening history stay on this device. Clearing app data removes them. The volume option uses a Web Audio dynamics compressor; it does not read or write ReplayGain metadata.
 
 ## Requirements
 
@@ -52,3 +56,4 @@ npm run build
 ```
 
 Rust handles playback-loop boundaries and credited listening-time calculations; the TypeScript UI and IndexedDB handle the app experience and local history.
+Rust also calculates the equal-power gains used for crossfades. Browser audio playback and Android integration use the platform APIs.

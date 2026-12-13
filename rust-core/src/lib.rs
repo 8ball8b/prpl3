@@ -49,6 +49,37 @@ pub extern "C" fn prpl3_credited_milliseconds(
     (media_delta * 1000.0).min(elapsed_wall_milliseconds)
 }
 
+#[no_mangle]
+pub extern "C" fn prpl3_crossfade_out_gain(progress: f64) -> f64 {
+    if !progress.is_finite() {
+        return 1.0;
+    }
+
+    let progress = progress.clamp(0.0, 1.0);
+    if progress >= 1.0 {
+        return 0.0;
+    }
+
+    (progress * std::f64::consts::FRAC_PI_2).cos()
+}
+
+#[no_mangle]
+pub extern "C" fn prpl3_crossfade_in_gain(progress: f64) -> f64 {
+    if !progress.is_finite() {
+        return 0.0;
+    }
+
+    let progress = progress.clamp(0.0, 1.0);
+    if progress <= 0.0 {
+        return 0.0;
+    }
+    if progress >= 1.0 {
+        return 1.0;
+    }
+
+    (progress * std::f64::consts::FRAC_PI_2).sin()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -74,5 +105,16 @@ mod tests {
         assert_eq!(prpl3_credited_milliseconds(1.0, 2.0, 900.0), 900.0);
         assert_eq!(prpl3_credited_milliseconds(1.0, 1.5, 1000.0), 500.0);
         assert_eq!(prpl3_credited_milliseconds(2.0, 1.0, 1000.0), 0.0);
+    }
+
+    #[test]
+    fn crossfade_uses_equal_power_gains_and_clamps_progress() {
+        assert_eq!(prpl3_crossfade_out_gain(0.0), 1.0);
+        assert_eq!(prpl3_crossfade_in_gain(0.0), 0.0);
+        assert!((prpl3_crossfade_out_gain(0.5) - 0.7071067811865476).abs() < 1e-12);
+        assert!((prpl3_crossfade_in_gain(0.5) - 0.7071067811865475).abs() < 1e-12);
+        assert_eq!(prpl3_crossfade_out_gain(2.0), 0.0);
+        assert_eq!(prpl3_crossfade_in_gain(-1.0), 0.0);
+        assert_eq!(prpl3_crossfade_in_gain(f64::NAN), 0.0);
     }
 }
