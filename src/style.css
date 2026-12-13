@@ -384,6 +384,18 @@ body.overlay-open { overflow: hidden; }
 }
 .track-card { grid-template-columns: minmax(0, 1fr) minmax(70px, .42fr) auto; }
 .track-actions { display: flex; align-items: center; gap: 3px; }
+.track-actions .track-play {
+  width: 25px;
+  height: 25px;
+  min-width: 25px;
+  min-height: 25px;
+  border: 1px solid rgba(195, 180, 238, .14);
+  border-radius: 50%;
+  padding: 0;
+  color: #bca9fb;
+  opacity: 1;
+  cursor: pointer;
+}
 .track-action {
   min-width: 28px;
   min-height: 28px;

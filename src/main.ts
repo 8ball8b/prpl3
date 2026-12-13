@@ -1,6 +1,7 @@
 import { Capacitor } from "@capacitor/core";
 import { MediaSession } from "@capgo/capacitor-media-session";
 import { read as readMediaTags } from "jsmediatags/build2/jsmediatags.js";
+import { translate as translateMessage, type AppLanguage } from "./i18n";
 import "./style.css";
 
 type Track = {
@@ -31,8 +32,21 @@ type ListeningBucket = {
   day: string;
   artist: string;
   album: string;
+  title?: string;
   milliseconds: number;
 };
+
+type OnlineTrackMetadata = {
+  trackName: string;
+  artistName: string;
+  collectionName: string;
+};
+
+declare global {
+  interface Window {
+    prpl3MetadataJsonp?: (result: unknown) => void;
+  }
+}
 
 type RustCore = {
   clampLoopPoint: (point: number, duration: number) => number;
@@ -72,6 +86,11 @@ const settingsOverlay = document.querySelector<HTMLDivElement>("#settings-overla
 const statsOverlay = document.querySelector<HTMLDivElement>("#stats-overlay")!;
 const collectionsOverlay = document.querySelector<HTMLDivElement>("#collections-overlay")!;
 const backupInput = document.querySelector<HTMLInputElement>("#backup-input")!;
+const storedLanguage = localStorage.getItem("prpl3-language");
+const deviceLanguage = navigator.language.toLocaleLowerCase();
+let language: AppLanguage = storedLanguage === "en" || storedLanguage === "tr"
+  ? storedLanguage
+  : deviceLanguage === "tr" || deviceLanguage.startsWith("tr-") ? "tr" : "en";
 let audio = new Audio();
 let standbyAudio = new Audio();
 audio.preload = "auto";
@@ -141,13 +160,59 @@ let lastListenSample: { trackId: string; mediaTime: number; wallTime: number } |
 const pendingListening = new Map<string, ListeningBucket>();
 let toastTimer = 0;
 let listeningFlushTimer = 0;
+let lastOnlineMetadataLookup = 0;
+let metadataLookupQueue = Promise.resolve();
+
+const audioFileExtensions = new Set([
+  ".mp3", ".wav", ".ogg", ".oga", ".opus", ".m4a", ".aac", ".flac", ".aiff", ".aif", ".amr",
+]);
+
+function t(message: string, values: Record<string, string | number> = {}): string {
+  return translateMessage(message, language).replace(/\{(\w+)\}/g, (placeholder, key: string) => {
+    const value = values[key];
+    return value === undefined ? placeholder : String(value);
+  });
+}
+
+function displayTitle(title: string): string {
+  return title === "Untitled track" ? t("Untitled track") : title;
+}
+
+function displayArtist(artist: string): string {
+  return artist === "Unknown artist" ? t("Unknown artist") : artist;
+}
+
+function localizedError(error: unknown, fallback: string): string {
+  return error instanceof Error ? error.message : t(fallback);
+}
+
+function applyStaticTranslations(): void {
+  document.documentElement.lang = language;
+  document.title = t("prpl3 — your music, your space");
+  document.querySelectorAll<HTMLElement>("[data-i18n]").forEach((element) => {
+    const message = element.dataset.i18n;
+    if (message) element.textContent = t(message);
+  });
+  document.querySelectorAll<HTMLElement>("[data-i18n-aria-label]").forEach((element) => {
+    const message = element.dataset.i18nAriaLabel;
+    if (message) element.setAttribute("aria-label", t(message));
+  });
+  document.querySelectorAll<HTMLElement>("[data-i18n-placeholder]").forEach((element) => {
+    const message = element.dataset.i18nPlaceholder;
+    if (message) element.setAttribute("placeholder", t(message));
+  });
+  const description = document.querySelector<HTMLMetaElement>("meta[name='description']");
+  if (description?.dataset.i18nContent) description.content = t(description.dataset.i18nContent);
+}
+
+applyStaticTranslations();
 
 function loadQueue(): string[] {
   try {
     const savedQueue: unknown = JSON.parse(localStorage.getItem(queueStorageKey) ?? "[]");
     return Array.isArray(savedQueue) ? savedQueue.filter((id): id is string => typeof id === "string") : [];
   } catch {
-    showToast("Couldn't restore the saved queue. Starting with an empty queue.", true);
+    showToast(t("Couldn't restore the saved queue. Starting with an empty queue."), true);
     return [];
   }
 }
@@ -156,7 +221,7 @@ function persistQueue(): void {
   try {
     localStorage.setItem(queueStorageKey, JSON.stringify(queueTrackIds));
   } catch (error) {
-    showToast(`Couldn't save the queue: ${error instanceof Error ? error.message : "storage error"}`, true);
+    showToast(t("Couldn't save the queue: {error}", { error: localizedError(error, "storage error") }), true);
   }
 }
 
@@ -179,6 +244,7 @@ function applyAppearanceSettings(): void {
 
 function renderSettings(): void {
   document.querySelector<HTMLSelectElement>("#theme-color-select")!.value = themeName;
+  document.querySelector<HTMLSelectElement>("#language-select")!.value = language;
   document.querySelector<HTMLInputElement>("#ui-scale")!.value = String(uiScale);
   document.querySelector<HTMLOutputElement>("#ui-scale-value")!.value = `${uiScale}%`;
   document.querySelector<HTMLInputElement>("#compact-library-toggle")!.checked = compactLibrary;
@@ -203,7 +269,7 @@ function persistPlaybackPosition(force = false): void {
     }));
     lastPositionWrite = now;
   } catch (error) {
-    showToast(`Couldn't save playback position: ${error instanceof Error ? error.message : "storage error"}`, true);
+    showToast(t("Couldn't save playback position: {error}", { error: localizedError(error, "storage error") }), true);
   }
 }
 
@@ -217,25 +283,25 @@ async function restorePlaybackPosition(): Promise<void> {
     parsed = JSON.parse(raw);
   } catch {
     localStorage.removeItem(playbackPositionStorageKey);
-    showToast("Saved playback position was invalid and has been cleared.", true);
+    showToast(t("Saved playback position was invalid and has been cleared."), true);
     return;
   }
   if (!parsed || typeof parsed !== "object") {
     localStorage.removeItem(playbackPositionStorageKey);
-    showToast("Saved playback position was invalid and has been cleared.", true);
+    showToast(t("Saved playback position was invalid and has been cleared."), true);
     return;
   }
   const saved = parsed as { trackId?: unknown; position?: unknown };
   if (typeof saved.trackId !== "string" || typeof saved.position !== "number"
     || !Number.isFinite(saved.position) || saved.position < 0) {
     localStorage.removeItem(playbackPositionStorageKey);
-    showToast("Saved playback position was invalid and has been cleared.", true);
+    showToast(t("Saved playback position was invalid and has been cleared."), true);
     return;
   }
   const track = tracks.find((item) => item.id === saved.trackId);
   if (!track) {
     localStorage.removeItem(playbackPositionStorageKey);
-    showToast("The saved track is no longer in your library.", true);
+    showToast(t("The saved track is no longer in your library."), true);
     return;
   }
 
@@ -390,6 +456,7 @@ function queueListeningTime(trackId: string, milliseconds: number): void {
     day,
     artist: track.artist,
     album: track.album,
+    title: track.title,
     milliseconds: milliseconds + (existing?.milliseconds ?? 0),
   });
   if (!listeningFlushTimer) {
@@ -421,7 +488,7 @@ function flushListening(): Promise<void> {
           milliseconds: item.milliseconds + (queued?.milliseconds ?? 0),
         });
       }
-      showToast(`Couldn't save listening history: ${error instanceof Error ? error.message : "storage error"}`, true);
+      showToast(t("Couldn't save listening history: {error}", { error: localizedError(error, "storage error") }), true);
     })
     .finally(() => {
       listeningFlush = null;
@@ -475,8 +542,8 @@ async function updateMediaMetadata(): Promise<void> {
       : undefined;
     if (Capacitor.isNativePlatform()) {
       await MediaSession.setMetadata({
-        title: track.title,
-        artist: track.artist,
+        title: displayTitle(track.title),
+        artist: displayArtist(track.artist),
         album: track.album,
         artwork: artworkSource ? [{ src: artworkSource, sizes: "512x512", type: track.cover?.type || "image/jpeg" }] : [],
       });
@@ -484,14 +551,14 @@ async function updateMediaMetadata(): Promise<void> {
     }
     if ("mediaSession" in navigator) {
       navigator.mediaSession.metadata = new MediaMetadata({
-        title: track.title,
-        artist: track.artist,
+        title: displayTitle(track.title),
+        artist: displayArtist(track.artist),
         album: track.album,
         artwork: artworkSource ? [{ src: artworkSource, sizes: "512x512", type: track.cover?.type || "image/jpeg" }] : [],
       });
     }
   } catch (error) {
-    showToast(`Couldn't update now-playing metadata: ${error instanceof Error ? error.message : "media session error"}`, true);
+    showToast(t("Couldn't update now-playing metadata: {error}", { error: localizedError(error, "media session error") }), true);
   }
 }
 
@@ -503,7 +570,7 @@ async function updateMediaPlaybackState(state: "playing" | "paused" | "none"): P
       navigator.mediaSession.playbackState = state;
     }
   } catch (error) {
-    showToast(`Couldn't update media controls: ${error instanceof Error ? error.message : "media session error"}`, true);
+    showToast(t("Couldn't update media controls: {error}", { error: localizedError(error, "media session error") }), true);
   }
 }
 
@@ -518,7 +585,7 @@ function updateMediaPosition(): void {
       position: audio.currentTime,
       playbackRate: audio.playbackRate,
     }).catch((error: unknown) => {
-      showToast(`Couldn't update media controls: ${error instanceof Error ? error.message : "media session error"}`, true);
+      showToast(t("Couldn't update media controls: {error}", { error: localizedError(error, "media session error") }), true);
     });
   } else if ("mediaSession" in navigator && navigator.mediaSession.setPositionState) {
     navigator.mediaSession.setPositionState({
@@ -574,6 +641,164 @@ function readTags(file: File): Promise<ParsedTags> {
 
 function fallbackTitle(fileName: string): string {
   return fileName.replace(/\.[^.]+$/, "").replace(/[_-]+/g, " ").trim() || "Untitled track";
+}
+
+function isAudioFile(file: File): boolean {
+  const extension = file.name.match(/\.[^.]+$/)?.[0].toLocaleLowerCase();
+  return file.type.toLocaleLowerCase().startsWith("audio/")
+    || Boolean(extension && audioFileExtensions.has(extension));
+}
+
+function normalizeMetadataSearch(value: string): string {
+  return value.normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/ı/g, "i")
+    .toLocaleLowerCase()
+    .replace(/[^a-z0-9]+/g, " ")
+    .trim();
+}
+
+function parseOnlineMetadata(result: unknown, title: string, artist: string): OnlineTrackMetadata | null {
+  if (!result || typeof result !== "object") throw new Error(t("Online metadata response was invalid."));
+  const results = (result as Record<string, unknown>).results;
+  if (!Array.isArray(results)) throw new Error(t("Online metadata response was invalid."));
+  const normalizedTitle = normalizeMetadataSearch(title);
+  const titleMatches = results.filter((entry): entry is Record<string, unknown> => {
+    if (!entry || typeof entry !== "object") return false;
+    return typeof entry.trackName === "string"
+      && normalizeMetadataSearch(entry.trackName) === normalizedTitle
+      && typeof entry.artistName === "string";
+  });
+  const artistMatches = artist
+    ? titleMatches.filter((entry) => normalizeMetadataSearch(String(entry.artistName)) === normalizeMetadataSearch(artist))
+    : titleMatches;
+  const distinctArtists = new Set(artistMatches.map((entry) => normalizeMetadataSearch(String(entry.artistName))));
+  if (!artistMatches.length || distinctArtists.size !== 1) return null;
+
+  const artistName = String(artistMatches[0].artistName).trim();
+  const albums = new Map<string, string>();
+  for (const entry of artistMatches) {
+    if (typeof entry.collectionName !== "string" || !entry.collectionName.trim()) continue;
+    albums.set(normalizeMetadataSearch(entry.collectionName), entry.collectionName.trim());
+  }
+  return {
+    trackName: String(artistMatches[0].trackName).trim(),
+    artistName,
+    collectionName: albums.size === 1 ? [...albums.values()][0] : "",
+  };
+}
+
+async function lookupOnlineMetadata(title: string, artist: string): Promise<OnlineTrackMetadata | null> {
+  if (!navigator.onLine) return null;
+  const waitMilliseconds = Math.max(0, 3100 - (Date.now() - lastOnlineMetadataLookup));
+  if (waitMilliseconds > 0) await new Promise((resolve) => window.setTimeout(resolve, waitMilliseconds));
+  if (!navigator.onLine) return null;
+  lastOnlineMetadataLookup = Date.now();
+
+  const parameters = new URLSearchParams({
+    term: [title, artist].filter(Boolean).join(" "),
+    media: "music",
+    entity: "song",
+    limit: "25",
+    country: language === "tr" ? "TR" : "US",
+    callback: "prpl3MetadataJsonp",
+  });
+  const script = document.createElement("script");
+  script.async = true;
+  script.src = `https://itunes.apple.com/search?${parameters.toString()}`;
+
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    const timeoutId = window.setTimeout(() => {
+      finish(new Error(t("Online metadata lookup timed out.")));
+    }, 8000);
+    const finish = (error?: Error, metadata: OnlineTrackMetadata | null = null) => {
+      if (settled) return;
+      settled = true;
+      window.clearTimeout(timeoutId);
+      delete window.prpl3MetadataJsonp;
+      script.remove();
+      if (error) reject(error);
+      else resolve(metadata);
+    };
+
+    window.prpl3MetadataJsonp = (result) => {
+      try {
+        finish(undefined, parseOnlineMetadata(result, title, artist));
+      } catch (error) {
+        finish(error instanceof Error ? error : new Error(t("Online metadata response was invalid.")));
+      }
+    };
+    script.onerror = () => finish(new Error(t("Online metadata service could not be reached.")));
+    document.head.append(script);
+  });
+}
+
+async function enrichImportedMetadata(trackIds: string[], titleFallbacks: ReadonlyMap<string, string>): Promise<void> {
+  let updatedCount = 0;
+  let lookupFailures = 0;
+  let unmatchedCount = 0;
+  let firstLookupError = "";
+
+  for (const trackId of trackIds) {
+    if (!navigator.onLine) break;
+    const track = tracks.find((item) => item.id === trackId);
+    const needsTitle = titleFallbacks.get(trackId);
+    if (!track || (!needsTitle && track.artist !== "Unknown artist" && track.album.trim())) continue;
+
+    try {
+      const metadata = await lookupOnlineMetadata(track.title, track.artist === "Unknown artist" ? "" : track.artist);
+      if (!metadata) {
+        unmatchedCount++;
+        continue;
+      }
+      const currentTrack = tracks.find((item) => item.id === trackId);
+      if (!currentTrack || currentTrack.title !== track.title) continue;
+      const updatedTrack = {
+        ...currentTrack,
+        title: needsTitle && currentTrack.title === needsTitle ? metadata.trackName || currentTrack.title : currentTrack.title,
+        artist: currentTrack.artist === "Unknown artist" ? metadata.artistName || currentTrack.artist : currentTrack.artist,
+        album: !currentTrack.album.trim() ? metadata.collectionName : currentTrack.album,
+      };
+      if (updatedTrack.title === currentTrack.title
+        && updatedTrack.artist === currentTrack.artist
+        && updatedTrack.album === currentTrack.album) {
+        unmatchedCount++;
+        continue;
+      }
+      await saveTrack(updatedTrack);
+      await refreshTracks();
+      updatedCount++;
+    } catch (error) {
+      lookupFailures++;
+      firstLookupError ||= error instanceof Error ? error.message : t("Online metadata lookup could not be completed.");
+    }
+  }
+
+  if (updatedCount) showToast(t("Filled missing metadata for {count} {unit}.", {
+    count: updatedCount,
+    unit: t(updatedCount === 1 ? "track" : "tracks"),
+  }));
+  if (lookupFailures) showToast(t("Online metadata lookup failed for {count} {unit}: {error}. You can edit details.", {
+    count: lookupFailures,
+    unit: t(lookupFailures === 1 ? "track" : "tracks"),
+    error: firstLookupError || t("Online metadata lookup could not be completed."),
+  }), true);
+  else if (!updatedCount && unmatchedCount) showToast(t("No unambiguous online match found for {count} {unit}. You can edit details.", {
+    count: unmatchedCount,
+    unit: t(unmatchedCount === 1 ? "track" : "tracks"),
+  }));
+}
+
+function scheduleMetadataLookup(trackIds: string[], titleFallbacks: ReadonlyMap<string, string>): void {
+  if (!trackIds.length || !navigator.onLine) return;
+  metadataLookupQueue = metadataLookupQueue
+    .then(() => enrichImportedMetadata(trackIds, titleFallbacks))
+    .catch((error: unknown) => {
+      showToast(t("Couldn't update missing metadata online: {error}", {
+        error: error instanceof Error ? error.message : t("storage error"),
+      }), true);
+    });
 }
 
 function pictureToBlob(picture: ParsedTags["picture"]): Blob | null {
@@ -643,26 +868,26 @@ function renderLibrary(): void {
     })
     .filter((track) => `${track.title} ${track.artist} ${track.album}`.toLocaleLowerCase().includes(query));
 
-  document.querySelector("#track-count")!.textContent = `${tracks.length} ${tracks.length === 1 ? "track" : "tracks"}`;
+  document.querySelector("#track-count")!.textContent = `${tracks.length} ${t(tracks.length === 1 ? "track" : "tracks")}`;
   document.querySelector("#empty-state")!.classList.toggle("empty-state-visible", tracks.length === 0);
   document.querySelector("#no-results")!.toggleAttribute("hidden", tracks.length === 0 || filteredTracks.length !== 0);
 
   grid.innerHTML = filteredTracks.map((track, index) => `
     <article class="track-card ${track.id === currentTrackId ? "track-card-current" : ""}">
-      <button class="track-card-main" type="button" data-action="play" data-id="${escapeHtml(track.id)}" aria-label="Play ${escapeHtml(track.title)} by ${escapeHtml(track.artist)}">
+      <button class="track-card-main" type="button" data-action="play" data-id="${escapeHtml(track.id)}" aria-label="${escapeHtml(t("Play {title} by {artist}", { title: displayTitle(track.title), artist: displayArtist(track.artist) }))}">
         <span class="track-number">${String(index + 1).padStart(2, "0")}</span>
         ${coverMarkup(track, "track-cover")}
         <span class="track-copy">
-          <span class="track-title">${escapeHtml(track.title)}</span>
-          <span class="track-artist">${escapeHtml(track.artist)}</span>
+          <span class="track-title">${escapeHtml(displayTitle(track.title))}</span>
+          <span class="track-artist">${escapeHtml(displayArtist(track.artist))}</span>
         </span>
-        <span class="track-play" aria-hidden="true">${track.id === currentTrackId && !audio.paused ? "Ⅱ" : "▶"}</span>
       </button>
       <span class="track-album">${escapeHtml(track.album || "—")}</span>
       <div class="track-actions">
-        <button type="button" class="track-action ${track.favorite ? "track-action-active" : ""}" data-action="toggle-favorite" data-id="${escapeHtml(track.id)}" aria-label="${track.favorite ? "Remove from" : "Add to"} favorites" aria-pressed="${track.favorite}">★</button>
-        <button type="button" class="track-action" data-action="enqueue-track" data-id="${escapeHtml(track.id)}" aria-label="Add ${escapeHtml(track.title)} to queue">＋</button>
-        <button type="button" class="track-action" data-action="add-to-playlist" data-id="${escapeHtml(track.id)}" aria-label="Add ${escapeHtml(track.title)} to a playlist">≡</button>
+        <button type="button" class="track-play track-action" data-action="play" data-id="${escapeHtml(track.id)}" aria-label="${escapeHtml(t(track.id === currentTrackId && !audio.paused ? "Pause {title}" : "Play {title} by {artist}", { title: displayTitle(track.title), artist: displayArtist(track.artist) }))}">${track.id === currentTrackId && !audio.paused ? "Ⅱ" : "▶"}</button>
+        <button type="button" class="track-action ${track.favorite ? "track-action-active" : ""}" data-action="toggle-favorite" data-id="${escapeHtml(track.id)}" aria-label="${t(track.favorite ? "Remove from favorites" : "Add to favorites")}" aria-pressed="${track.favorite}">★</button>
+        <button type="button" class="track-action" data-action="enqueue-track" data-id="${escapeHtml(track.id)}" aria-label="${escapeHtml(t("Add {title} to queue", { title: displayTitle(track.title) }))}">＋</button>
+        <button type="button" class="track-action" data-action="add-to-playlist" data-id="${escapeHtml(track.id)}" aria-label="${escapeHtml(t("Add {title} to a playlist", { title: displayTitle(track.title) }))}">≡</button>
       </div>
     </article>
   `).join("");
@@ -679,10 +904,10 @@ function renderCollections(): void {
           const track = tracks.find((item) => item.id === trackId);
           if (!track) return "";
           return `<div class="collection-track">
-            <span>${escapeHtml(track.title)} <small>${escapeHtml(track.artist)}</small></span>
+            <span>${escapeHtml(displayTitle(track.title))} <small>${escapeHtml(displayArtist(track.artist))}</small></span>
             <div class="collection-track-actions">
-              <button type="button" class="track-action" data-action="remove-from-playlist" data-playlist-id="${escapeHtml(playlist.id)}" data-id="${escapeHtml(track.id)}" aria-label="Remove ${escapeHtml(track.title)} from playlist">×</button>
-              <button type="button" class="remove-from-library" data-action="remove-track" data-id="${escapeHtml(track.id)}" aria-label="Remove ${escapeHtml(track.title)} from library">Remove from library</button>
+              <button type="button" class="track-action" data-action="remove-from-playlist" data-playlist-id="${escapeHtml(playlist.id)}" data-id="${escapeHtml(track.id)}" aria-label="${escapeHtml(t("Remove {title} from playlist", { title: displayTitle(track.title) }))}">×</button>
+              <button type="button" class="remove-from-library" data-action="remove-track" data-id="${escapeHtml(track.id)}" aria-label="${escapeHtml(t("Remove {title} from library", { title: track.title }))}">${t("Remove from library")}</button>
             </div>
           </div>`;
         }).join("")}</div>`
@@ -692,47 +917,47 @@ function renderCollections(): void {
           <button type="button" class="playlist-name" data-action="select-playlist" data-id="${escapeHtml(playlist.id)}" aria-expanded="${selected}">${escapeHtml(playlist.name)} <small>${playlist.trackIds.length}</small></button>
           <div class="playlist-card-actions">
             ${playlistTrackIdToAdd
-              ? `<button type="button" class="text-button" data-action="confirm-add-playlist-track" data-id="${escapeHtml(playlist.id)}">Add here</button>`
-              : `<button type="button" class="text-button" data-action="play-playlist" data-id="${escapeHtml(playlist.id)}">Play</button>`}
-            <button type="button" class="text-button" data-action="delete-playlist" data-id="${escapeHtml(playlist.id)}">Delete</button>
+              ? `<button type="button" class="text-button" data-action="confirm-add-playlist-track" data-id="${escapeHtml(playlist.id)}">${t("Add here")}</button>`
+              : `<button type="button" class="text-button" data-action="play-playlist" data-id="${escapeHtml(playlist.id)}">${t("Play")}</button>`}
+            <button type="button" class="text-button" data-action="delete-playlist" data-id="${escapeHtml(playlist.id)}">${t("Delete")}</button>
           </div>
         </div>
         ${tracksMarkup}
       </section>`;
     }).join("")
-    : `<p class="collection-empty">No playlists yet.</p>`;
+    : `<p class="collection-empty">${t("No playlists yet.")}</p>`;
 
   const queue = queueTrackIds.map((id) => tracks.find((track) => track.id === id)).filter((track): track is Track => Boolean(track));
   queueList.innerHTML = queue.length
     ? queue.map((track, index) => `<div class="collection-track">
-        <span>${escapeHtml(track.title)} <small>${escapeHtml(track.artist)}</small></span>
+        <span>${escapeHtml(displayTitle(track.title))} <small>${escapeHtml(displayArtist(track.artist))}</small></span>
         <div class="queue-actions">
-          <button type="button" class="track-action" data-action="move-queue" data-index="${index}" data-direction="-1" aria-label="Move ${escapeHtml(track.title)} up" ${index === 0 ? "disabled" : ""}>↑</button>
-          <button type="button" class="track-action" data-action="move-queue" data-index="${index}" data-direction="1" aria-label="Move ${escapeHtml(track.title)} down" ${index === queue.length - 1 ? "disabled" : ""}>↓</button>
-          <button type="button" class="track-action" data-action="remove-queue-track" data-index="${index}" aria-label="Remove ${escapeHtml(track.title)} from queue">×</button>
-          <button type="button" class="remove-from-library" data-action="remove-track" data-id="${escapeHtml(track.id)}" aria-label="Remove ${escapeHtml(track.title)} from library">Remove from library</button>
+          <button type="button" class="track-action" data-action="move-queue" data-index="${index}" data-direction="-1" aria-label="${escapeHtml(t("Move {title} up", { title: displayTitle(track.title) }))}" ${index === 0 ? "disabled" : ""}>↑</button>
+          <button type="button" class="track-action" data-action="move-queue" data-index="${index}" data-direction="1" aria-label="${escapeHtml(t("Move {title} down", { title: displayTitle(track.title) }))}" ${index === queue.length - 1 ? "disabled" : ""}>↓</button>
+          <button type="button" class="track-action" data-action="remove-queue-track" data-index="${index}" aria-label="${escapeHtml(t("Remove {title} from queue", { title: displayTitle(track.title) }))}">×</button>
+          <button type="button" class="remove-from-library" data-action="remove-track" data-id="${escapeHtml(track.id)}" aria-label="${escapeHtml(t("Remove {title} from library", { title: displayTitle(track.title) }))}">${t("Remove from library")}</button>
         </div>
       </div>`).join("")
-    : `<p class="collection-empty">Queue is empty.</p>`;
+    : `<p class="collection-empty">${t("Queue is empty.")}</p>`;
 }
 
 function renderPlayer(): void {
   const track = selectedTrack();
   if (!track) {
-    player.innerHTML = `<span class="player-empty">Nothing playing</span>`;
+    player.innerHTML = `<span class="player-empty">${t("Nothing playing")}</span>`;
     renderNowPlaying();
     return;
   }
 
   player.innerHTML = `
-    <button class="player-open" type="button" data-action="open-player" aria-label="Open now playing">
+    <button class="player-open" type="button" data-action="open-player" aria-label="${escapeHtml(t("Open now playing"))}">
       ${coverMarkup(track, "player-cover")}
       <span class="player-track-copy">
-        <span class="player-title">${escapeHtml(track.title)}</span>
-        <span class="player-artist">${escapeHtml(track.artist)}</span>
+        <span class="player-title">${escapeHtml(displayTitle(track.title))}</span>
+        <span class="player-artist">${escapeHtml(displayArtist(track.artist))}</span>
       </span>
     </button>
-    <button class="player-toggle" type="button" data-action="toggle-play" aria-label="${audio.paused ? "Play" : "Pause"}">
+    <button class="player-toggle" type="button" data-action="toggle-play" aria-label="${t(audio.paused ? "Play" : "Pause")}">
       ${audio.paused ? "▶" : "Ⅱ"}
     </button>
   `;
@@ -751,50 +976,50 @@ function renderNowPlaying(): void {
   content.innerHTML = `
     ${coverMarkup(track, "now-playing-cover")}
     <div class="now-playing-meta">
-      <h1 class="now-playing-title" id="now-playing-title">${escapeHtml(track.title)}</h1>
-      <p class="now-playing-artist">${escapeHtml(track.artist)}</p>
+      <h1 class="now-playing-title" id="now-playing-title">${escapeHtml(displayTitle(track.title))}</h1>
+      <p class="now-playing-artist">${escapeHtml(displayArtist(track.artist))}</p>
     </div>
     <div class="now-playing-timeline">
       <span id="expanded-current-time">${formatTime(audio.currentTime)}</span>
-      <input id="expanded-seek" type="range" min="0" max="1000" value="0" aria-label="Seek through track" />
+      <input id="expanded-seek" type="range" min="0" max="1000" value="0" aria-label="${t("Seek through track")}" />
       <span id="expanded-duration">${formatTime(audio.duration)}</span>
     </div>
     <div class="now-playing-controls">
-      <button class="mode-button" type="button" data-action="toggle-shuffle" aria-label="Shuffle" aria-pressed="${shuffleEnabled}">
-        <span aria-hidden="true">⤨</span><small>Shuffle</small>
+      <button class="mode-button" type="button" data-action="toggle-shuffle" aria-label="${t("Shuffle")}" aria-pressed="${shuffleEnabled}">
+        <span aria-hidden="true">⤨</span><small>${t("Shuffle")}</small>
       </button>
-      <button class="transport-button" type="button" data-action="previous-track" aria-label="Previous track">|◀</button>
-      <button class="transport-button transport-button-primary" type="button" data-action="toggle-play" aria-label="${audio.paused ? "Play" : "Pause"}">${audio.paused ? "▶" : "Ⅱ"}</button>
-      <button class="transport-button" type="button" data-action="next-track" aria-label="Next track">▶|</button>
-      <button class="mode-button" type="button" data-action="toggle-repeat" aria-label="Repeat track" aria-pressed="${repeatTrack}">
-        <span aria-hidden="true">↻</span><small>Repeat</small>
+      <button class="transport-button" type="button" data-action="previous-track" aria-label="${t("Previous track")}">|◀</button>
+      <button class="transport-button transport-button-primary" type="button" data-action="toggle-play" aria-label="${t(audio.paused ? "Play" : "Pause")}">${audio.paused ? "▶" : "Ⅱ"}</button>
+      <button class="transport-button" type="button" data-action="next-track" aria-label="${t("Next track")}">▶|</button>
+      <button class="mode-button" type="button" data-action="toggle-repeat" aria-label="${t("Repeat track")}" aria-pressed="${repeatTrack}">
+        <span aria-hidden="true">↻</span><small>${t("Repeat")}</small>
       </button>
     </div>
     <div class="segment-loop">
       <div class="segment-heading">
-        <p class="segment-title">A–B loop</p>
-        <button class="segment-info" type="button" data-action="toggle-loop-help" aria-label="About A–B loop" aria-expanded="${loopHelpOpen}">i</button>
+        <p class="segment-title">${t("A–B loop")}</p>
+        <button class="segment-info" type="button" data-action="toggle-loop-help" aria-label="${t("About A–B loop")}" aria-expanded="${loopHelpOpen}">i</button>
       </div>
-      <p class="segment-help" ${loopHelpOpen ? "" : "hidden"}>Set A and B to mark a section, then turn on A–B to repeat it. Points are saved for this song.</p>
+      <p class="segment-help" ${loopHelpOpen ? "" : "hidden"}>${t("Set A and B to mark a section, then turn on A–B to repeat it. Points are saved for this song.")}</p>
       <div class="segment-controls">
-        <button type="button" data-action="set-loop-start">Set A</button>
-        <button type="button" data-action="set-loop-end">Set B</button>
-        <button type="button" data-action="toggle-segment-loop" aria-pressed="${segmentRepeatEnabled}" ${hasLoopPoints ? "" : "disabled"}>A–B ${segmentRepeatEnabled ? "On" : "Off"}</button>
+        <button type="button" data-action="set-loop-start">${t("Set A")}</button>
+        <button type="button" data-action="set-loop-end">${t("Set B")}</button>
+        <button type="button" data-action="toggle-segment-loop" aria-pressed="${segmentRepeatEnabled}" ${hasLoopPoints ? "" : "disabled"}>A–B ${t(segmentRepeatEnabled ? "On" : "Off")}</button>
       </div>
       <p class="segment-readout">A ${track.loopStart === null ? "—:——" : formatTime(track.loopStart)} · B ${track.loopEnd === null ? "—:——" : formatTime(track.loopEnd)}</p>
     </div>
-    <label class="sleep-timer-control">Sleep timer
-      <select id="sleep-timer-select" aria-label="Sleep timer">
-        <option value="0" ${sleepTimerMinutes === 0 ? "selected" : ""}>Off</option>
-        <option value="-1" ${sleepAtTrackEnd ? "selected" : ""}>At end of track</option>
-        <option value="5" ${sleepTimerMinutes === 5 ? "selected" : ""}>5 minutes</option>
-        <option value="15" ${sleepTimerMinutes === 15 ? "selected" : ""}>15 minutes</option>
-        <option value="30" ${sleepTimerMinutes === 30 ? "selected" : ""}>30 minutes</option>
-        <option value="60" ${sleepTimerMinutes === 60 ? "selected" : ""}>60 minutes</option>
+    <label class="sleep-timer-control">${t("Sleep timer")}
+      <select id="sleep-timer-select" aria-label="${t("Sleep timer")}">
+        <option value="0" ${sleepTimerMinutes === 0 ? "selected" : ""}>${t("Off")}</option>
+        <option value="-1" ${sleepAtTrackEnd ? "selected" : ""}>${t("At end of track")}</option>
+        <option value="5" ${sleepTimerMinutes === 5 ? "selected" : ""}>${t("{minutes} minutes", { minutes: 5 })}</option>
+        <option value="15" ${sleepTimerMinutes === 15 ? "selected" : ""}>${t("{minutes} minutes", { minutes: 15 })}</option>
+        <option value="30" ${sleepTimerMinutes === 30 ? "selected" : ""}>${t("{minutes} minutes", { minutes: 30 })}</option>
+        <option value="60" ${sleepTimerMinutes === 60 ? "selected" : ""}>${t("{minutes} minutes", { minutes: 60 })}</option>
       </select>
     </label>
-    <label class="sleep-timer-control">Volume
-      <input id="volume-control" type="range" min="0" max="1" step="0.01" value="${playbackVolume}" aria-label="Playback volume" />
+    <label class="sleep-timer-control">${t("Volume")}
+      <input id="volume-control" type="range" min="0" max="1" step="0.01" value="${playbackVolume}" aria-label="${t("Volume")}" />
     </label>
     ${renderTrackDetails(track)}
   `;
@@ -802,26 +1027,26 @@ function renderNowPlaying(): void {
 }
 
 function renderTrackDetails(track: Track): string {
-  const artists = [...new Set(tracks.map((item) => item.artist.trim()).filter(Boolean))]
+  const artists = [...new Set(tracks.map((item) => item.artist.trim()).filter((artist) => artist && artist !== "Unknown artist"))]
     .sort((a, b) => a.localeCompare(b));
-  const albums = [...new Set(tracks.map((item) => item.album.trim()).filter(Boolean))]
+  const albums = [...new Set(tracks.map((item) => item.album.trim()).filter((album) => album && album !== "Unknown album"))]
     .sort((a, b) => a.localeCompare(b));
   return `
     <section class="track-details-section" aria-labelledby="track-details-title">
-      <h2 id="track-details-title">Track details</h2>
+      <h2 id="track-details-title">${t("Track details")}</h2>
       ${coverMarkup(track, "details-cover")}
       <form id="details-form" class="details-form">
-        <label>Title<input name="title" maxlength="160" required value="${escapeHtml(track.title)}" /></label>
-        <label>Artist<input name="artist" maxlength="160" list="artist-suggestions" value="${escapeHtml(track.artist)}" /></label>
+        <label>${t("Title")}<input name="title" maxlength="160" required value="${escapeHtml(displayTitle(track.title))}" /></label>
+        <label>${t("Artist")}<input name="artist" maxlength="160" list="artist-suggestions" value="${escapeHtml(track.artist === "Unknown artist" ? "" : track.artist)}" /></label>
         <datalist id="artist-suggestions">${artists.map((artist) => `<option value="${escapeHtml(artist)}"></option>`).join("")}</datalist>
-        <label>Album<input name="album" maxlength="160" list="album-suggestions" value="${escapeHtml(track.album)}" /></label>
+        <label>${t("Album")}<input name="album" maxlength="160" list="album-suggestions" value="${escapeHtml(track.album)}" /></label>
         <datalist id="album-suggestions">${albums.map((album) => `<option value="${escapeHtml(album)}"></option>`).join("")}</datalist>
         <div class="details-actions">
-          <button class="button button-secondary button-small" type="button" data-action="add-cover">Change cover</button>
-          <button class="button button-primary button-small" type="submit">Save changes</button>
+          <button class="button button-secondary button-small" type="button" data-action="add-cover">${t("Change cover")}</button>
+          <button class="button button-primary button-small" type="submit">${t("Save changes")}</button>
         </div>
       </form>
-      <p class="details-file">Original file <span>${escapeHtml(track.fileName)}</span></p>
+      <p class="details-file">${t("Original file")} <span>${escapeHtml(track.fileName)}</span></p>
     </section>
   `;
 }
@@ -835,24 +1060,24 @@ function formatTime(seconds: number): string {
 
 function formatListenTime(milliseconds: number): string {
   const minutes = Math.floor(milliseconds / 60000);
-  if (minutes === 0) return milliseconds > 0 ? "<1 min" : "0 min";
-  if (minutes < 60) return `${minutes} min`;
-  return `${Math.floor(minutes / 60)} hr ${minutes % 60} min`;
+  if (minutes === 0) return milliseconds > 0 ? t("<1 min") : t("{minutes} min", { minutes: 0 });
+  if (minutes < 60) return t("{minutes} min", { minutes });
+  return t("{hours} hr {minutes} min", { hours: Math.floor(minutes / 60), minutes: minutes % 60 });
 }
 
-function renderStatGroup(title: string, rows: Map<string, number>): string {
+function renderStatGroup(title: string, rows: Map<string, number>, labels = new Map<string, string>()): string {
   const entries = [...rows.entries()].sort((a, b) => b[1] - a[1]).slice(0, 5);
   return `
     <section class="stats-group">
-      <h3>${title}</h3>
+      <h3>${t(title)}</h3>
       ${entries.length
-        ? entries.map(([name, milliseconds]) => `
+        ? entries.map(([key, milliseconds]) => `
           <div class="stats-row">
-            <span class="stats-row-name">${escapeHtml(name)}</span>
+            <span class="stats-row-name">${escapeHtml(labels.get(key) ?? key)}</span>
             <span class="stats-row-time">${formatListenTime(milliseconds)}</span>
           </div>
         `).join("")
-        : `<p class="stats-empty">No listening time yet.</p>`}
+        : `<p class="stats-empty">${t("No listening time yet.")}</p>`}
     </section>
   `;
 }
@@ -866,27 +1091,35 @@ async function refreshStats(): Promise<void> {
   const periodBuckets = buckets.filter((bucket) => bucket.day.startsWith(statsPeriod === "month" ? month : year));
   const artistTotals = new Map<string, number>();
   const albumTotals = new Map<string, number>();
+  const albumLabels = new Map<string, string>();
   const tracksById = new Map(tracks.map((track) => [track.id, track]));
   let totalMilliseconds = 0;
 
   for (const bucket of periodBuckets) {
     const track = tracksById.get(bucket.trackId);
-    const artist = track?.artist ?? bucket.artist;
-    const album = track?.album ?? bucket.album;
+    const rawArtist = track?.artist ?? bucket.artist;
+    const artist = displayArtist(rawArtist);
+    const rawAlbum = (track?.album ?? bucket.album).trim();
+    const album = rawAlbum === "Unknown album" ? "" : rawAlbum;
     totalMilliseconds += bucket.milliseconds;
     artistTotals.set(artist, (artistTotals.get(artist) ?? 0) + bucket.milliseconds);
-    const albumName = `${album} · ${artist}`;
-    albumTotals.set(albumName, (albumTotals.get(albumName) ?? 0) + bucket.milliseconds);
+    const single = album.length === 0;
+    const albumKey = single ? `single:${bucket.trackId}` : `${album} · ${artist}`;
+    const albumName = single
+      ? `${displayTitle(track?.title ?? bucket.title ?? t("Single"))} · ${artist}`
+      : `${album} · ${artist}`;
+    albumLabels.set(albumKey, albumName);
+    albumTotals.set(albumKey, (albumTotals.get(albumKey) ?? 0) + bucket.milliseconds);
   }
 
   statsContent.innerHTML = `
     <div class="stats-total">
       <strong>${formatListenTime(totalMilliseconds)}</strong>
-      <span>${statsPeriod === "month" ? "listened this month" : "listened this year"}</span>
+      <span>${t(statsPeriod === "month" ? "listened this month" : "listened this year")}</span>
     </div>
     <div class="stats-lists">
       ${renderStatGroup("Artists", artistTotals)}
-      ${renderStatGroup("Albums", albumTotals)}
+      ${renderStatGroup("Albums", albumTotals, albumLabels)}
     </div>
   `;
 }
@@ -915,7 +1148,7 @@ function recordTrackPlay(trackId: string): void {
   tracks = tracks.map((item) => item.id === trackId ? updatedTrack : item);
   renderLibrary();
   void saveTrack(updatedTrack).catch((error: unknown) => {
-    showToast(`Couldn't save play count: ${error instanceof Error ? error.message : "storage error"}`, true);
+    showToast(t("Couldn't save play count: {error}", { error: localizedError(error, "storage error") }), true);
   });
 }
 
@@ -1051,7 +1284,7 @@ async function startCrossfade(): Promise<void> {
   } catch (error) {
     if (generation !== crossfadeGeneration) return;
     cancelCrossfade();
-    showToast(`Crossfade failed: ${error instanceof Error ? error.message : "audio playback error"}`, true);
+    showToast(t("Crossfade failed: {error}", { error: localizedError(error, "audio playback error") }), true);
   }
 }
 
@@ -1095,7 +1328,7 @@ async function playPreloadedTrack(trackId: string): Promise<void> {
     void updateMediaMetadata();
     void updateMediaPlaybackState("playing");
   } catch (error) {
-    showToast(`Couldn't play the next track: ${error instanceof Error ? error.message : "audio playback error"}`, true);
+    showToast(t("Couldn't play the next track: {error}", { error: localizedError(error, "audio playback error") }), true);
   }
 }
 
@@ -1134,13 +1367,14 @@ async function playTrack(trackId: string): Promise<void> {
       void updateMediaMetadata();
     }
   } catch (error) {
-    showToast(`Couldn't play this track: ${error instanceof Error ? error.message : "audio playback failed"}`, true);
+    showToast(t("Couldn't play this track: {error}", { error: localizedError(error, "audio playback failed") }), true);
   }
 }
 
 async function refreshTracks(): Promise<void> {
   const updatedTracks = (await getAllTracks()).map((track) => ({
     ...track,
+    album: track.album.trim() === "Unknown album" ? "" : track.album,
     loopStart: typeof track.loopStart === "number" ? track.loopStart : null,
     loopEnd: typeof track.loopEnd === "number" ? track.loopEnd : null,
     favorite: track.favorite === true,
@@ -1173,12 +1407,23 @@ async function refreshTracks(): Promise<void> {
 
 async function importFiles(files: FileList | null): Promise<void> {
   if (!files?.length) return;
-  const selectedFiles = Array.from(files);
+  const providedFiles = Array.from(files);
+  const selectedFiles = providedFiles.filter(isAudioFile);
+  const skippedFiles = providedFiles.length - selectedFiles.length;
+  if (!selectedFiles.length) {
+    showToast(t("Select at least one supported audio file."), true);
+    return;
+  }
   let imported = 0;
   let unreadableTags = 0;
   let saveError: string | null = null;
+  const metadataLookupIds: string[] = [];
+  const metadataTitleFallbacks = new Map<string, string>();
 
-  showToast(`Adding ${selectedFiles.length} ${selectedFiles.length === 1 ? "track" : "tracks"}…`);
+  showToast(t("Adding {count} {unit}…", {
+    count: selectedFiles.length,
+    unit: t(selectedFiles.length === 1 ? "track" : "tracks"),
+  }));
   for (const file of selectedFiles) {
     let tags: ParsedTags = {};
     try {
@@ -1191,7 +1436,7 @@ async function importFiles(files: FileList | null): Promise<void> {
       id: crypto.randomUUID(),
       title: tags.title?.trim() || fallbackTitle(file.name),
       artist: tags.artist?.trim() || "Unknown artist",
-      album: tags.album?.trim() || "Unknown album",
+      album: tags.album?.trim() || "",
       fileName: file.name,
       audio: file,
       cover: pictureToBlob(tags.picture),
@@ -1205,21 +1450,33 @@ async function importFiles(files: FileList | null): Promise<void> {
     try {
       await saveTrack(track);
       imported++;
+      if (track.artist === "Unknown artist" || !track.album || !tags.title?.trim()) {
+        metadataLookupIds.push(track.id);
+        if (!tags.title?.trim()) metadataTitleFallbacks.set(track.id, track.title);
+      }
     } catch (error) {
-      saveError = `Couldn't save ${file.name}: ${error instanceof Error ? error.message : "storage is unavailable"}`;
+      saveError = t("Couldn't save {file}: {error}", {
+        file: file.name,
+        error: error instanceof Error ? error.message : t("storage error"),
+      });
       break;
     }
   }
 
   await refreshTracks();
   if (imported > 0) {
-    showToast(saveError
-      ? `Added ${imported} track${imported === 1 ? "" : "s"}, but ${saveError.toLowerCase()}`
+    const unit = t(imported === 1 ? "track" : "tracks");
+    let message = saveError
+      ? t("Added {count} {unit}, but {error}", { count: imported, unit, error: saveError })
       : unreadableTags > 0
-      ? `Added ${imported} track${imported === 1 ? "" : "s"}. Some tags couldn't be read; you can edit them here.`
-      : `Added ${imported} track${imported === 1 ? "" : "s"} to your library.`);
+      ? t("Added {count} {unit}. Some tags couldn't be read; you can edit them here.", { count: imported, unit })
+      : t("Added {count} {unit} to your library.", { count: imported, unit });
+    if (skippedFiles) message += ` ${t("Skipped {count} unsupported files.", { count: skippedFiles })}`;
+    showToast(message);
   }
   if (saveError && imported === 0) showToast(saveError, true);
+  if (imported === 0 && skippedFiles) showToast(t("Select at least one supported audio file."), true);
+  scheduleMetadataLookup(metadataLookupIds, metadataTitleFallbacks);
 }
 
 async function saveDetails(form: HTMLFormElement): Promise<void> {
@@ -1228,7 +1485,7 @@ async function saveDetails(form: HTMLFormElement): Promise<void> {
   const fields = new FormData(form);
   const title = String(fields.get("title") ?? "").trim();
   if (!title) {
-    showToast("A track needs a title.", true);
+    showToast(t("A track needs a title."), true);
     return;
   }
 
@@ -1236,26 +1493,26 @@ async function saveDetails(form: HTMLFormElement): Promise<void> {
     ...track,
     title,
     artist: String(fields.get("artist") ?? "").trim() || "Unknown artist",
-    album: String(fields.get("album") ?? "").trim() || "Unknown album",
+    album: String(fields.get("album") ?? "").trim(),
     favorite: track.favorite,
   };
   await saveTrack(updatedTrack);
   await refreshTracks();
   renderNowPlaying();
-  showToast("Track details saved in your library.");
+  showToast(t("Track details saved in your library."));
 }
 
 async function changeCover(file: File | undefined): Promise<void> {
   const track = selectedTrack();
   if (!track || !file) return;
   if (!file.type.startsWith("image/")) {
-    showToast("Choose an image file for the cover.", true);
+    showToast(t("Choose an image file for the cover."), true);
     return;
   }
   await saveTrack({ ...track, cover: file });
   await refreshTracks();
   renderNowPlaying();
-  showToast("Cover art updated.");
+  showToast(t("Cover art updated."));
 }
 
 async function removeTrack(trackId: string): Promise<void> {
@@ -1273,7 +1530,7 @@ async function removeTrack(trackId: string): Promise<void> {
   playlists = playlists.map((playlist) => ({ ...playlist, trackIds: playlist.trackIds.filter((id) => id !== trackId) }));
   await Promise.all(playlists.map(savePlaylist));
   await refreshTracks();
-  showToast(`Removed ${track.title} from your library.`);
+  showToast(t("Removed {title} from your library.", { title: displayTitle(track.title) }));
 }
 
 function blobToBase64(blob: Blob): Promise<string> {
@@ -1317,28 +1574,28 @@ async function exportBackup(): Promise<void> {
   link.download = `prpl3-backup-${localDay(Date.now())}.json`;
   link.click();
   window.setTimeout(() => URL.revokeObjectURL(url), 1000);
-  showToast(`Exported backup with ${tracks.length} songs.`);
+  showToast(t("Exported backup with {count} songs.", { count: tracks.length }));
 }
 
 async function restoreBackup(file: File | undefined): Promise<void> {
   if (!file) return;
   const parsed: unknown = JSON.parse(await file.text());
-  if (!parsed || typeof parsed !== "object") throw new Error("The backup file is not valid.");
+  if (!parsed || typeof parsed !== "object") throw new Error(t("The backup file is not valid."));
   const data = parsed as Record<string, unknown>;
   if (data.format !== "prpl3-backup" || data.version !== 1 || !Array.isArray(data.tracks)
     || !Array.isArray(data.playlists) || !Array.isArray(data.listening)) {
-    throw new Error("This file is not a supported prpl3 backup.");
+    throw new Error(t("This file is not a supported prpl3 backup."));
   }
 
   const restoredTracks: Track[] = data.tracks.map((entry: unknown) => {
-    if (!entry || typeof entry !== "object") throw new Error("The backup contains an invalid song.");
+    if (!entry || typeof entry !== "object") throw new Error(t("The backup contains an invalid song."));
     const item = entry as Record<string, unknown>;
     const audioData = item.audio as { type?: unknown; data?: unknown } | undefined;
     const coverData = item.cover as { type?: unknown; data?: unknown } | null | undefined;
     if (typeof item.id !== "string" || typeof item.title !== "string" || typeof item.artist !== "string"
       || typeof item.album !== "string" || typeof item.fileName !== "string" || typeof item.addedAt !== "number"
       || typeof audioData?.data !== "string") {
-      throw new Error("The backup contains an invalid song record.");
+      throw new Error(t("The backup contains an invalid song record."));
     }
     return {
       id: item.id,
@@ -1358,10 +1615,10 @@ async function restoreBackup(file: File | undefined): Promise<void> {
     };
   });
   const restoredPlaylists: Playlist[] = data.playlists.map((entry: unknown) => {
-    if (!entry || typeof entry !== "object") throw new Error("The backup contains an invalid playlist.");
+    if (!entry || typeof entry !== "object") throw new Error(t("The backup contains an invalid playlist."));
     const item = entry as Record<string, unknown>;
     if (typeof item.id !== "string" || typeof item.name !== "string" || !Array.isArray(item.trackIds)) {
-      throw new Error("The backup contains an invalid playlist record.");
+      throw new Error(t("The backup contains an invalid playlist record."));
     }
     return {
       id: item.id,
@@ -1371,12 +1628,12 @@ async function restoreBackup(file: File | undefined): Promise<void> {
     };
   });
   const restoredListening: ListeningBucket[] = data.listening.map((entry: unknown) => {
-    if (!entry || typeof entry !== "object") throw new Error("The backup contains invalid listening data.");
+    if (!entry || typeof entry !== "object") throw new Error(t("The backup contains invalid listening data."));
     const item = entry as Record<string, unknown>;
     if (typeof item.id !== "string" || typeof item.trackId !== "string" || typeof item.day !== "string"
       || typeof item.artist !== "string" || typeof item.album !== "string" || typeof item.milliseconds !== "number"
       || !Number.isFinite(item.milliseconds) || item.milliseconds < 0) {
-      throw new Error("The backup contains an invalid listening record.");
+      throw new Error(t("The backup contains an invalid listening record."));
     }
     return {
       id: item.id,
@@ -1384,6 +1641,7 @@ async function restoreBackup(file: File | undefined): Promise<void> {
       day: item.day,
       artist: item.artist,
       album: item.album,
+      title: typeof item.title === "string" ? item.title : undefined,
       milliseconds: item.milliseconds,
     };
   });
@@ -1417,7 +1675,7 @@ async function restoreBackup(file: File | undefined): Promise<void> {
     transaction.onerror = () => reject(transaction.error ?? new Error("The backup could not be restored."));
   });
   await refreshTracks();
-  showToast(`Restored ${restoredTracks.length} songs and ${restoredPlaylists.length} playlists.`);
+  showToast(t("Restored {tracks} songs and {playlists} playlists.", { tracks: restoredTracks.length, playlists: restoredPlaylists.length }));
 }
 
 function updateOverlayState(): void {
@@ -1438,7 +1696,7 @@ function openStats(): void {
   statsOverlay.hidden = false;
   updateOverlayState();
   void flushListening().then(refreshStats).catch((error: unknown) => {
-    showToast(`Couldn't load listening stats: ${error instanceof Error ? error.message : "storage error"}`, true);
+    showToast(t("Couldn't load listening stats: {error}", { error: localizedError(error, "storage error") }), true);
   });
 }
 
@@ -1499,12 +1757,12 @@ nowPlayingSheet.addEventListener("touchcancel", () => {
 async function createPlaylist(name: string): Promise<void> {
   const cleanName = name.trim();
   if (!cleanName) {
-    showToast("Enter a playlist name.", true);
+    showToast(t("Enter a playlist name."), true);
     return;
   }
   const duplicate = playlists.some((playlist) => playlist.name.toLocaleLowerCase() === cleanName.toLocaleLowerCase());
   if (duplicate) {
-    showToast("A playlist with that name already exists.", true);
+    showToast(t("A playlist with that name already exists."), true);
     return;
   }
   const playlist: Playlist = { id: crypto.randomUUID(), name: cleanName, trackIds: [], createdAt: Date.now() };
@@ -1512,7 +1770,7 @@ async function createPlaylist(name: string): Promise<void> {
   await refreshTracks();
   selectedPlaylistId = playlist.id;
   renderCollections();
-  showToast(`Created playlist “${cleanName}”.`);
+  showToast(t("Created playlist “{name}”.", { name: cleanName }));
 }
 
 async function addTrackToPlaylist(playlistId: string, trackId: string): Promise<void> {
@@ -1520,14 +1778,14 @@ async function addTrackToPlaylist(playlistId: string, trackId: string): Promise<
   const track = tracks.find((item) => item.id === trackId);
   if (!playlist || !track) return;
   if (playlist.trackIds.includes(trackId)) {
-    showToast("That song is already in this playlist.");
+    showToast(t("That song is already in this playlist."));
     return;
   }
   await savePlaylist({ ...playlist, trackIds: [...playlist.trackIds, trackId] });
   playlistTrackIdToAdd = null;
   selectedPlaylistId = playlistId;
   await refreshTracks();
-  showToast(`Added ${track.title} to ${playlist.name}.`);
+  showToast(t("Added {title} to {playlist}.", { title: displayTitle(track.title), playlist: playlist.name }));
 }
 
 async function removeTrackFromPlaylist(playlistId: string, trackId: string): Promise<void> {
@@ -1543,7 +1801,7 @@ async function deletePlaylist(playlistId: string): Promise<void> {
   await withStore(playlistStoreName, "readwrite", (store) => store.delete(playlistId));
   if (selectedPlaylistId === playlistId) selectedPlaylistId = null;
   await refreshTracks();
-  showToast(`Deleted playlist “${playlist.name}”.`);
+  showToast(t("Deleted playlist “{name}”.", { name: playlist.name }));
 }
 
 async function toggleFavorite(trackId: string): Promise<void> {
@@ -1551,13 +1809,13 @@ async function toggleFavorite(trackId: string): Promise<void> {
   if (!track) return;
   await saveTrack({ ...track, favorite: !track.favorite });
   await refreshTracks();
-  showToast(track.favorite ? "Removed from favorites." : "Added to favorites.");
+  showToast(t(track.favorite ? "Removed from favorites." : "Added to favorites."));
 }
 
 function enqueueTrack(trackId: string): void {
   if (!tracks.some((track) => track.id === trackId)) return;
   if (trackId === currentTrackId || queueTrackIds.includes(trackId)) {
-    showToast("That song is already playing or queued.");
+    showToast(t("That song is already playing or queued."));
     return;
   }
   cancelCrossfade();
@@ -1565,7 +1823,7 @@ function enqueueTrack(trackId: string): void {
   queueTrackIds.push(trackId);
   persistQueue();
   renderCollections();
-  showToast("Added to queue.");
+  showToast(t("Added to queue."));
 }
 
 function moveQueueItem(index: number, direction: number): void {
@@ -1582,7 +1840,7 @@ function playPlaylist(playlistId: string): void {
   const playlist = playlists.find((item) => item.id === playlistId);
   const availableTrackIds = playlist?.trackIds.filter((id) => tracks.some((track) => track.id === id)) ?? [];
   if (!availableTrackIds.length) {
-    showToast("This playlist has no available songs.", true);
+    showToast(t("This playlist has no available songs."), true);
     return;
   }
   selectedPlaylistId = playlistId;
@@ -1610,21 +1868,23 @@ function startSleepTimer(minutes: number): void {
       audio.pause();
       const selector = document.querySelector<HTMLSelectElement>("#sleep-timer-select");
       if (selector) selector.value = "0";
-      showToast("Sleep timer stopped playback.");
+      showToast(t("Sleep timer stopped playback."));
     }, minutes * 60_000);
   }
   renderNowPlaying();
-  showToast(sleepAtTrackEnd ? "Playback will stop at the end of this track." : minutes > 0 ? `Sleep timer set for ${minutes} minutes.` : "Sleep timer turned off.");
+  showToast(sleepAtTrackEnd
+    ? t("Playback will stop at the end of this track.")
+    : minutes > 0 ? t("Sleep timer set for {minutes} minutes.", { minutes }) : t("Sleep timer turned off."));
 }
 
 async function setLoopPoint(point: "start" | "end"): Promise<void> {
   const track = selectedTrack();
   if (!track) {
-    showToast("Choose a track first.", true);
+    showToast(t("Choose a track first."), true);
     return;
   }
   if (!Number.isFinite(audio.duration) || audio.duration <= 0 || !rustCore) {
-    showToast("Wait for the track to load before setting loop points.", true);
+    showToast(t("Wait for the track to load before setting loop points."), true);
     return;
   }
 
@@ -1639,13 +1899,13 @@ async function setLoopPoint(point: "start" | "end"): Promise<void> {
   const loopEnd = point === "end" ? position : track.loopEnd;
   if (loopStart !== null && loopEnd !== null && loopEnd <= loopStart) segmentRepeatEnabled = false;
   await refreshTracks();
-  showToast(`Loop point ${point === "start" ? "A" : "B"} set at ${formatTime(position)}.`);
+  showToast(t("Loop point {point} set at {time}.", { point: point === "start" ? "A" : "B", time: formatTime(position) }));
 }
 
 function toggleSegmentLoop(): void {
   const track = selectedTrack();
   if (!track || track.loopStart === null || track.loopEnd === null || track.loopEnd <= track.loopStart) {
-    showToast("Set valid A and B points first.", true);
+    showToast(t("Set valid A and B points first."), true);
     return;
   }
   cancelCrossfade();
@@ -1726,7 +1986,7 @@ app.addEventListener("click", (event) => {
   if (action === "close-collections") closeOverlay(collectionsOverlay);
   if (action === "play" && id) void playTrack(id);
   if (action === "toggle-favorite" && id) void toggleFavorite(id).catch((error: unknown) => {
-    showToast(`Couldn't update favorites: ${error instanceof Error ? error.message : "storage error"}`, true);
+    showToast(t("Couldn't update favorites: {error}", { error: localizedError(error, "storage error") }), true);
   });
   if (action === "enqueue-track" && id) enqueueTrack(id);
   if (action === "add-to-playlist" && id) openCollections(id);
@@ -1736,16 +1996,16 @@ app.addEventListener("click", (event) => {
   }
   if (action === "confirm-add-playlist-track" && id && playlistTrackIdToAdd) {
     void addTrackToPlaylist(id, playlistTrackIdToAdd).catch((error: unknown) => {
-      showToast(`Couldn't update playlist: ${error instanceof Error ? error.message : "storage error"}`, true);
+      showToast(t("Couldn't update playlist: {error}", { error: localizedError(error, "storage error") }), true);
     });
   }
   if (action === "remove-from-playlist" && id && button.dataset.playlistId) {
     void removeTrackFromPlaylist(button.dataset.playlistId, id).catch((error: unknown) => {
-      showToast(`Couldn't update playlist: ${error instanceof Error ? error.message : "storage error"}`, true);
+      showToast(t("Couldn't update playlist: {error}", { error: localizedError(error, "storage error") }), true);
     });
   }
   if (action === "delete-playlist" && id) void deletePlaylist(id).catch((error: unknown) => {
-    showToast(`Couldn't delete playlist: ${error instanceof Error ? error.message : "storage error"}`, true);
+    showToast(t("Couldn't delete playlist: {error}", { error: localizedError(error, "storage error") }), true);
   });
   if (action === "play-playlist" && id) playPlaylist(id);
   if (action === "move-queue" && button.dataset.index && button.dataset.direction) {
@@ -1766,7 +2026,7 @@ app.addEventListener("click", (event) => {
     renderCollections();
   }
   if (action === "export-backup") void exportBackup().catch((error: unknown) => {
-    showToast(`Couldn't export backup: ${error instanceof Error ? error.message : "storage error"}`, true);
+    showToast(t("Couldn't export backup: {error}", { error: localizedError(error, "storage error") }), true);
   });
   if (action === "import-backup") backupInput.click();
   if (action === "toggle-play") {
@@ -1792,16 +2052,16 @@ app.addEventListener("click", (event) => {
   }
   if (action === "toggle-segment-loop") toggleSegmentLoop();
   if (action === "set-loop-start") void setLoopPoint("start").catch((error: unknown) => {
-    showToast(`Couldn't save loop point: ${error instanceof Error ? error.message : "storage error"}`, true);
+    showToast(t("Couldn't save loop point: {error}", { error: localizedError(error, "storage error") }), true);
   });
   if (action === "set-loop-end") void setLoopPoint("end").catch((error: unknown) => {
-    showToast(`Couldn't save loop point: ${error instanceof Error ? error.message : "storage error"}`, true);
+    showToast(t("Couldn't save loop point: {error}", { error: localizedError(error, "storage error") }), true);
   });
   if (action === "previous-track") previousTrack();
   if (action === "next-track") nextTrack();
   if (action === "add-cover") coverInput.click();
   if (action === "remove-track" && id) void removeTrack(id).catch((error: unknown) => {
-    showToast(`Couldn't remove track: ${error instanceof Error ? error.message : "storage error"}`, true);
+    showToast(t("Couldn't remove track: {error}", { error: localizedError(error, "storage error") }), true);
   });
 });
 
@@ -1818,14 +2078,14 @@ app.addEventListener("click", (event) => {
       button.classList.toggle("period-active", button.dataset.period === statsPeriod);
     });
     void refreshStats().catch((error: unknown) => {
-      showToast(`Couldn't load listening stats: ${error instanceof Error ? error.message : "storage error"}`, true);
+      showToast(t("Couldn't load listening stats: {error}", { error: localizedError(error, "storage error") }), true);
     });
   }
 });
 
 audioInput.addEventListener("change", () => {
   void importFiles(audioInput.files).catch((error: unknown) => {
-    showToast(`Couldn't import music: ${error instanceof Error ? error.message : "storage error"}`, true);
+    showToast(t("Couldn't import music: {error}", { error: localizedError(error, "storage error") }), true);
   }).finally(() => {
     audioInput.value = "";
   });
@@ -1833,7 +2093,7 @@ audioInput.addEventListener("change", () => {
 
 coverInput.addEventListener("change", () => {
   void changeCover(coverInput.files?.[0]).catch((error: unknown) => {
-    showToast(`Couldn't update cover: ${error instanceof Error ? error.message : "storage error"}`, true);
+    showToast(t("Couldn't update cover: {error}", { error: localizedError(error, "storage error") }), true);
   }).finally(() => {
     coverInput.value = "";
   });
@@ -1859,12 +2119,30 @@ settingsOverlay.addEventListener("input", (event) => {
 
 settingsOverlay.addEventListener("change", (event) => {
   const target = event.target;
+  if (target instanceof HTMLSelectElement && target.id === "language-select") {
+    if (target.value !== "en" && target.value !== "tr") return;
+    language = target.value;
+    localStorage.setItem("prpl3-language", language);
+    applyStaticTranslations();
+    renderSettings();
+    renderLibrary();
+    renderPlayer();
+    renderCollections();
+    if (!statsOverlay.hidden) {
+      void refreshStats().catch((error: unknown) => {
+        showToast(t("Couldn't load listening stats: {error}", {
+          error: error instanceof Error ? error.message : t("storage error"),
+        }), true);
+      });
+    }
+    showToast(t("Language changed to {language}.", { language: t(language === "tr" ? "Turkish" : "English") }));
+  }
   if (target instanceof HTMLSelectElement && target.id === "theme-color-select") {
     if (!Object.prototype.hasOwnProperty.call(themePalettes, target.value)) return;
     themeName = target.value as ThemeName;
     localStorage.setItem("prpl3-theme", themeName);
     applyAppearanceSettings();
-    showToast(`${target.options[target.selectedIndex].text} theme applied.`);
+    showToast(t("{theme} theme applied.", { theme: target.options[target.selectedIndex].text }));
   }
   if (target instanceof HTMLSelectElement && target.id === "settings-sort-select") {
     defaultSort = target.value;
@@ -1930,7 +2208,7 @@ app.addEventListener("submit", (event) => {
     event.preventDefault();
     const name = new FormData(form).get("name");
     void createPlaylist(String(name ?? "")).catch((error: unknown) => {
-      showToast(`Couldn't create playlist: ${error instanceof Error ? error.message : "storage error"}`, true);
+      showToast(t("Couldn't create playlist: {error}", { error: localizedError(error, "storage error") }), true);
     });
     form.reset();
     return;
@@ -1938,14 +2216,14 @@ app.addEventListener("submit", (event) => {
   if (form.id !== "details-form") return;
   event.preventDefault();
   void saveDetails(form).catch((error: unknown) => {
-    showToast(`Couldn't save track details: ${error instanceof Error ? error.message : "storage error"}`, true);
+    showToast(t("Couldn't save track details: {error}", { error: localizedError(error, "storage error") }), true);
   });
 
 });
 
 backupInput.addEventListener("change", () => {
   void restoreBackup(backupInput.files?.[0]).catch((error: unknown) => {
-    showToast(`Couldn't restore backup: ${error instanceof Error ? error.message : "invalid backup"}`, true);
+    showToast(t("Couldn't restore backup: {error}", { error: localizedError(error, "invalid backup") }), true);
   }).finally(() => {
     backupInput.value = "";
   });
@@ -2031,7 +2309,7 @@ for (const mediaElement of [audio, standbyAudio]) {
       audio.pause();
       clearStandbyTrack();
       renderNowPlaying();
-      showToast("Sleep timer stopped playback.");
+      showToast(t("Sleep timer stopped playback."));
       return;
     }
     if (repeatTrack) {
@@ -2045,7 +2323,7 @@ for (const mediaElement of [audio, standbyAudio]) {
     renderLibrary();
   });
   mediaElement.addEventListener("error", () => {
-    if (mediaElement === audio && currentTrackId) showToast("This audio file couldn't be played in this browser.", true);
+    if (mediaElement === audio && currentTrackId) showToast(t("This audio file couldn't be played in this browser."), true);
   });
 }
 
@@ -2091,11 +2369,13 @@ async function initialize(): Promise<void> {
     try {
       await restorePlaybackPosition();
     } catch (error) {
-      showToast(`Couldn't restore playback position: ${error instanceof Error ? error.message : "audio load failed"}`, true);
+      showToast(t("Couldn't restore playback position: {error}", { error: localizedError(error, "audio load failed") }), true);
     }
     await registerMediaControls();
   } catch (error) {
-    showToast(`Couldn't initialize playback: ${error instanceof Error ? error.message : "storage or media controls are unavailable"}`, true);
+    showToast(t("Couldn't initialize playback: {error}", {
+      error: localizedError(error, "storage or media controls are unavailable"),
+    }), true);
   }
 }
 

@@ -7,6 +7,7 @@
     <meta
       name="description"
       content="A personal music library that stays yours. Import, play, and organize your own music."
+      data-i18n-content="A personal music library that stays yours. Import, play, and organize your own music."
     />
     <title>prpl3 — your music, your space</title>
   </head>
@@ -18,9 +19,9 @@
           <span>prpl<span class="brand-three">3</span></span>
         </div>
         <div class="topbar-actions">
-          <button class="button button-secondary button-small" data-action="open-settings" type="button">Settings</button>
-          <button class="button button-secondary button-small" data-action="open-stats" type="button">Stats</button>
-          <button class="button button-secondary button-small" data-action="open-collections" type="button">Playlists &amp; queue</button>
+          <button class="button button-secondary button-small" data-action="open-settings" type="button" data-i18n="Settings">Settings</button>
+          <button class="button button-secondary button-small" data-action="open-stats" type="button" data-i18n="Stats">Stats</button>
+          <button class="button button-secondary button-small" data-action="open-collections" type="button" data-i18n="Playlists &amp; queue">Playlists &amp; queue</button>
         </div>
       </header>
 
@@ -28,7 +29,7 @@
         <section class="library-section" aria-labelledby="library-title">
           <div class="section-heading">
             <div>
-              <h1 id="library-title">Library</h1>
+              <h1 id="library-title" data-i18n="Library">Library</h1>
             </div>
             <span class="track-count" id="track-count">0 tracks</span>
           </div>
@@ -36,22 +37,22 @@
           <div class="library-toolbar">
             <label class="search-box">
               <svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="10.8" cy="10.8" r="6.8"></circle><path d="m16 16 4.5 4.5"></path></svg>
-              <input id="search-input" type="search" placeholder="Find a song, artist, album..." autocomplete="off" />
+              <input id="search-input" type="search" placeholder="Find a song, artist, album..." data-i18n-placeholder="Find a song, artist, album..." autocomplete="off" />
               <kbd>/</kbd>
             </label>
             <div class="library-actions">
-              <label class="sort-control">Sort
-                <select id="sort-select" aria-label="Sort tracks">
-                  <option value="added">Recently added</option>
-                  <option value="title">Title</option>
-                  <option value="artist">Artist</option>
-                  <option value="album">Album</option>
-                  <option value="most-played">Most played</option>
-                  <option value="favorites">Favorites first</option>
+              <label class="sort-control"><span data-i18n="Sort">Sort</span>
+                <select id="sort-select" aria-label="Sort tracks" data-i18n-aria-label="Sort tracks">
+                  <option value="added" data-i18n="Recently added">Recently added</option>
+                  <option value="title" data-i18n="Title">Title</option>
+                  <option value="artist" data-i18n="Artist">Artist</option>
+                  <option value="album" data-i18n="Album">Album</option>
+                  <option value="most-played" data-i18n="Most played">Most played</option>
+                  <option value="favorites" data-i18n="Favorites first">Favorites first</option>
                 </select>
               </label>
               <button class="button button-secondary" data-action="open-import" type="button">
-                <span class="button-icon" aria-hidden="true">＋</span> Add music
+                <span class="button-icon" aria-hidden="true">＋</span> <span data-i18n="Add music">Add music</span>
               </button>
             </div>
           </div>
@@ -59,90 +60,96 @@
           <div class="library-content">
             <div class="track-grid" id="track-grid" aria-live="polite"></div>
             <div class="empty-state" id="empty-state">
-              <h2>No music yet</h2>
-              <button class="button button-secondary" data-action="open-import" type="button">Choose MP3 files</button>
+              <h2 data-i18n="No music yet">No music yet</h2>
+              <button class="button button-secondary" data-action="open-import" type="button" data-i18n="Choose audio files">Choose audio files</button>
             </div>
-            <p class="no-results" id="no-results" hidden>No matches.</p>
+            <p class="no-results" id="no-results" hidden data-i18n="No matches.">No matches.</p>
           </div>
         </section>
       </main>
 
-      <aside class="player" id="player" aria-label="Music player"></aside>
+      <aside class="player" id="player" aria-label="Music player" data-i18n-aria-label="Music player"></aside>
       <div class="overlay" id="now-playing-overlay" hidden>
-        <section class="now-playing-sheet" role="dialog" aria-modal="true" aria-label="Now playing">
-          <button class="overlay-close" data-action="close-player" type="button" aria-label="Close player">⌄</button>
+        <section class="now-playing-sheet" role="dialog" aria-modal="true" aria-label="Now playing" data-i18n-aria-label="Now playing">
+          <button class="overlay-close" data-action="close-player" type="button" aria-label="Close player" data-i18n-aria-label="Close player">⌄</button>
           <div id="now-playing-content"></div>
         </section>
       </div>
       <div class="overlay" id="settings-overlay" hidden>
         <section class="settings-sheet" role="dialog" aria-modal="true" aria-labelledby="settings-title">
           <div class="overlay-heading">
-            <h2 id="settings-title">Settings</h2>
-            <button class="overlay-close" data-action="close-settings" type="button" aria-label="Close settings">×</button>
+            <h2 id="settings-title" data-i18n="Settings">Settings</h2>
+            <button class="overlay-close" data-action="close-settings" type="button" aria-label="Close settings" data-i18n-aria-label="Close settings">×</button>
           </div>
           <section class="settings-group">
-            <h3>Appearance</h3>
-            <label class="settings-row">Theme color
-              <select id="theme-color-select" aria-label="Theme color">
-                <option value="purple">Purple</option>
-                <option value="blue">Blue</option>
-                <option value="teal">Teal</option>
-                <option value="rose">Rose</option>
+            <h3 data-i18n="Appearance">Appearance</h3>
+            <label class="settings-row"><span data-i18n="Theme color">Theme color</span>
+              <select id="theme-color-select" aria-label="Theme color" data-i18n-aria-label="Theme color">
+                <option value="purple" data-i18n="Purple">Purple</option>
+                <option value="blue" data-i18n="Blue">Blue</option>
+                <option value="teal" data-i18n="Teal">Teal</option>
+                <option value="rose" data-i18n="Rose">Rose</option>
               </select>
             </label>
-            <label class="settings-row settings-scale">Interface size
+            <label class="settings-row settings-scale"><span data-i18n="Interface size">Interface size</span>
               <span class="settings-scale-control">
-                <input id="ui-scale" type="range" min="90" max="120" step="5" aria-label="Interface size" />
+                <input id="ui-scale" type="range" min="90" max="120" step="5" aria-label="Interface size" data-i18n-aria-label="Interface size" />
                 <output id="ui-scale-value" for="ui-scale">110%</output>
               </span>
             </label>
-            <label class="settings-toggle"><input id="compact-library-toggle" type="checkbox" /> Compact track list</label>
-          </section>
-          <section class="settings-group">
-            <h3>Library</h3>
-            <label class="settings-row">Default sort
-              <select id="settings-sort-select" aria-label="Default library sort">
-                <option value="added">Recently added</option>
-                <option value="title">Title</option>
-                <option value="artist">Artist</option>
-                <option value="album">Album</option>
-                <option value="most-played">Most played</option>
-                <option value="favorites">Favorites first</option>
+            <label class="settings-row"><span data-i18n="Language">Language</span>
+              <select id="language-select" aria-label="Language" data-i18n-aria-label="Language">
+                <option value="en" data-i18n="English">English</option>
+                <option value="tr" data-i18n="Turkish">Turkish</option>
               </select>
             </label>
-            <label class="settings-toggle"><input id="remember-library-toggle" type="checkbox" /> Remember search and sort</label>
+            <label class="settings-toggle"><input id="compact-library-toggle" type="checkbox" /> <span data-i18n="Compact track list">Compact track list</span></label>
           </section>
           <section class="settings-group">
-            <h3>Playback</h3>
-            <label class="settings-toggle"><input id="resume-playback-toggle" type="checkbox" /> Restore last track and position (paused)</label>
-            <label class="settings-row">Crossfade
-              <select id="settings-crossfade-select" aria-label="Crossfade duration">
-                <option value="0">Off</option>
-                <option value="3">3 sec</option>
-                <option value="5">5 sec</option>
-                <option value="8">8 sec</option>
-                <option value="12">12 sec</option>
+            <h3 data-i18n="Library">Library</h3>
+            <label class="settings-row"><span data-i18n="Default sort">Default sort</span>
+              <select id="settings-sort-select" aria-label="Default library sort" data-i18n-aria-label="Default library sort">
+                <option value="added" data-i18n="Recently added">Recently added</option>
+                <option value="title" data-i18n="Title">Title</option>
+                <option value="artist" data-i18n="Artist">Artist</option>
+                <option value="album" data-i18n="Album">Album</option>
+                <option value="most-played" data-i18n="Most played">Most played</option>
+                <option value="favorites" data-i18n="Favorites first">Favorites first</option>
               </select>
             </label>
-            <label class="settings-toggle"><input id="normalization-toggle" type="checkbox" /> Dynamic volume compression</label>
-            <label class="settings-toggle"><input id="gapless-toggle" type="checkbox" /> Gapless transition</label>
+            <label class="settings-toggle"><input id="remember-library-toggle" type="checkbox" /> <span data-i18n="Remember search and sort">Remember search and sort</span></label>
           </section>
           <section class="settings-group">
-            <h3>Accessibility</h3>
-            <label class="settings-toggle"><input id="reduce-motion-toggle" type="checkbox" /> Reduce motion</label>
-            <label class="settings-toggle"><input id="high-contrast-toggle" type="checkbox" /> High contrast</label>
+            <h3 data-i18n="Playback">Playback</h3>
+            <label class="settings-toggle"><input id="resume-playback-toggle" type="checkbox" /> <span data-i18n="Restore last track and position (paused)">Restore last track and position (paused)</span></label>
+            <label class="settings-row"><span data-i18n="Crossfade">Crossfade</span>
+              <select id="settings-crossfade-select" aria-label="Crossfade duration" data-i18n-aria-label="Crossfade duration">
+                <option value="0" data-i18n="Off">Off</option>
+                <option value="3" data-i18n="3 sec">3 sec</option>
+                <option value="5" data-i18n="5 sec">5 sec</option>
+                <option value="8" data-i18n="8 sec">8 sec</option>
+                <option value="12" data-i18n="12 sec">12 sec</option>
+              </select>
+            </label>
+            <label class="settings-toggle"><input id="normalization-toggle" type="checkbox" /> <span data-i18n="Dynamic volume compression">Dynamic volume compression</span></label>
+            <label class="settings-toggle"><input id="gapless-toggle" type="checkbox" /> <span data-i18n="Gapless transition">Gapless transition</span></label>
+          </section>
+          <section class="settings-group">
+            <h3 data-i18n="Accessibility">Accessibility</h3>
+            <label class="settings-toggle"><input id="reduce-motion-toggle" type="checkbox" /> <span data-i18n="Reduce motion">Reduce motion</span></label>
+            <label class="settings-toggle"><input id="high-contrast-toggle" type="checkbox" /> <span data-i18n="High contrast">High contrast</span></label>
           </section>
         </section>
       </div>
       <div class="overlay" id="stats-overlay" hidden>
         <section class="stats-sheet" role="dialog" aria-modal="true" aria-labelledby="stats-title">
           <div class="overlay-heading">
-            <h2 id="stats-title">Listening stats</h2>
-            <button class="overlay-close" data-action="close-stats" type="button" aria-label="Close stats">×</button>
+            <h2 id="stats-title" data-i18n="Listening stats">Listening stats</h2>
+            <button class="overlay-close" data-action="close-stats" type="button" aria-label="Close stats" data-i18n-aria-label="Close stats">×</button>
           </div>
-          <div class="stats-period" role="group" aria-label="Stats period">
-            <button type="button" data-period="month" class="period-button period-active">This month</button>
-            <button type="button" data-period="year" class="period-button">This year</button>
+          <div class="stats-period" role="group" aria-label="Stats period" data-i18n-aria-label="Stats period">
+            <button type="button" data-period="month" class="period-button period-active" data-i18n="This month">This month</button>
+            <button type="button" data-period="year" class="period-button" data-i18n="This year">This year</button>
           </div>
           <div id="stats-content"></div>
         </section>
@@ -150,32 +157,32 @@
       <div class="overlay" id="collections-overlay" hidden>
         <section class="collections-sheet" role="dialog" aria-modal="true" aria-labelledby="collections-title">
           <div class="overlay-heading">
-            <h2 id="collections-title">Playlists &amp; queue</h2>
-            <button class="overlay-close" data-action="close-collections" type="button" aria-label="Close playlists and queue">×</button>
+            <h2 id="collections-title" data-i18n="Playlists &amp; queue">Playlists &amp; queue</h2>
+            <button class="overlay-close" data-action="close-collections" type="button" aria-label="Close playlists and queue" data-i18n-aria-label="Close playlists and queue">×</button>
           </div>
           <form id="playlist-form" class="playlist-form">
-            <input name="name" maxlength="60" placeholder="New playlist name" aria-label="New playlist name" required />
-            <button class="button button-secondary button-small" type="submit">Create</button>
+            <input name="name" maxlength="60" placeholder="New playlist name" data-i18n-placeholder="New playlist name" aria-label="New playlist name" data-i18n-aria-label="New playlist name" required />
+            <button class="button button-secondary button-small" type="submit" data-i18n="Create">Create</button>
           </form>
           <div id="playlist-list"></div>
           <section class="queue-section">
             <div class="queue-heading">
-              <h3>Up next</h3>
-              <button class="text-button" data-action="clear-queue" type="button">Clear</button>
+              <h3 data-i18n="Up next">Up next</h3>
+              <button class="text-button" data-action="clear-queue" type="button" data-i18n="Clear">Clear</button>
             </div>
             <div id="queue-list"></div>
           </section>
           <section class="backup-section">
-            <h3>Library backup</h3>
+            <h3 data-i18n="Library backup">Library backup</h3>
             <div class="backup-actions">
-              <button class="button button-secondary button-small" data-action="export-backup" type="button">Export backup</button>
-              <button class="button button-secondary button-small" data-action="import-backup" type="button">Restore backup</button>
+              <button class="button button-secondary button-small" data-action="export-backup" type="button" data-i18n="Export backup">Export backup</button>
+              <button class="button button-secondary button-small" data-action="import-backup" type="button" data-i18n="Restore backup">Restore backup</button>
             </div>
           </section>
         </section>
       </div>
       <div class="toast" id="toast" role="status" aria-live="polite"></div>
-      <input id="audio-input" type="file" accept=".mp3,audio/mpeg" multiple hidden />
+      <input id="audio-input" type="file" accept="audio/*,.mp3,.wav,.ogg,.oga,.opus,.m4a,.aac,.flac,.aiff,.aif,.amr" multiple hidden />
       <input id="cover-input" type="file" accept="image/*" hidden />
       <input id="backup-input" type="file" accept="application/json,.json" hidden />
     </div>

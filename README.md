@@ -1,14 +1,19 @@
 # prpl3
 
-A lightweight Android music player for your own MP3s.
+A lightweight Android music player for your own audio files.
 
 ## What it does
 
-- Reads title, artist, album, and embedded cover art from MP3 ID3 tags.
+- Imports audio files only, including MP3, WAV, OGG/Opus, M4A/AAC, FLAC, AIFF, and AMR.
+- Reads available title, artist, album, and embedded cover-art tags; uses the filename as the title when no title tag is available.
+- When online, optionally looks up missing title, artist, or album metadata through Apple’s iTunes Search API. It only applies an exact title match, leaves existing metadata untouched, and keeps all details editable. The lookup sends the track title and known artist as search terms; audio files and cover images are never uploaded.
 - Tracks listening time by day, artist, and album; see totals for this month or year. Past listening follows each track's current artist and album while it remains in your library.
+- Treats tracks with no album as individual singles in album stats. Editing a track later to add an album automatically groups its existing listening history under that album.
 - Saves imported audio, listening history, and library edits locally in IndexedDB.
 - Lets you change a track's title, artist, album, and cover art.
 - Suggests artist and album names already used in your library while editing track details.
+- Keeps each track's play control immediately before its favorite star.
+- Supports English and Turkish; the first launch follows the device language when it is Turkish and otherwise uses English.
 - Organizes songs into playlists, favorites, and a queue that is saved between launches.
 - Sorts the library and provides shuffle, repeat, and editable A-B loop points, with an in-app explanation of loop controls.
 - Keeps the expanded Track menu scrollable and lets you dismiss it with a downward swipe from the top.
@@ -20,7 +25,7 @@ A lightweight Android music player for your own MP3s.
 - Locks the Android app to portrait orientation.
 - Keeps the original MP3 untouched. Edited details are saved as prpl3 library data in the current browser.
 
-Your library and listening history stay on this device. Clearing app data removes them. The volume option uses a Web Audio dynamics compressor; it does not read or write ReplayGain metadata.
+Your library and listening history stay on this device. Clearing app data removes them. Online metadata lookup is optional and only runs when the device is online and imported details are missing. The volume option uses a Web Audio dynamics compressor; it does not read or write ReplayGain metadata.
 
 Listening totals for tracks still in the library are grouped using their current artist and album details, so editing metadata updates historical grouping. If a track is removed, its saved artist and album names continue to be used for its listening history.
 
