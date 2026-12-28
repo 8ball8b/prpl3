@@ -12,6 +12,7 @@ A lightweight Android music player for your own audio files.
 - Saves imported audio, listening history, and library edits locally in IndexedDB.
 - Lets you change a track's title, artist, album, and cover art.
 - Suggests artist and album names already used in your library while editing track details.
+- Supports multiple credited artists separated by commas or semicolons. Each listed artist receives the full listening duration in artist stats; collaborator totals can therefore overlap.
 - Keeps each track's play control immediately before its favorite star.
 - Supports English and Turkish; the first launch follows the device language when it is Turkish and otherwise uses English.
 - Organizes songs into playlists, favorites, and a queue that is saved between launches.
