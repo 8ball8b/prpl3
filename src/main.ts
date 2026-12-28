@@ -62,7 +62,9 @@ type Account = {
   id: string;
   username: string;
   createdAt: number;
-  tracks: Track[];
+  // tracks are stored individually via saveTrack(), so they are not embedded
+  // in the account record (O6: avoid structured-cloning Blobs on account switch).
+  tracks?: Track[];
   playlists: Playlist[];
   queueTrackIds: string[];
   currentTrackId: string | null;
@@ -101,6 +103,8 @@ const listeningStoreName = "listening";
 const playlistStoreName = "playlists";
 const queueStorageKey = "prpl3-queue";
 const playbackPositionStorageKey = "prpl3-playback-position";
+let databaseConnection: IDBDatabase | null = null;
+let databasePromise: Promise<IDBDatabase> | null = null;
 const app = document.querySelector<HTMLDivElement>("#app")!;
 const grid = document.querySelector<HTMLDivElement>("#track-grid")!;
 const player = document.querySelector<HTMLElement>("#player")!;
@@ -182,6 +186,8 @@ let crossfadeGeneration = 0;
 let standbyTrackId: string | null = null;
 let lastMediaPositionUpdate = 0;
 let audioContext: AudioContext | null = null;
+let crossfadeOutGain: GainNode | null = null;
+let crossfadeInGain: GainNode | null = null;
 let normalizationCompressor: DynamicsCompressorNode | null = null;
 const audioSources = new Map<HTMLAudioElement, MediaElementAudioSourceNode>();
 let lastListenSample: { trackId: string; mediaTime: number; wallTime: number } | null = null;
@@ -346,7 +352,10 @@ async function loadAccounts(): Promise<void> {
 }
 
 function applyAccountState(account: Account): void {
-  tracks = account.tracks;
+  // O6: accounts no longer embed their tracks (they live in the shared track
+  // store and are repopulated by refreshTracks() after switching). Fall back to
+  // an empty list for accounts saved before this change that lack the field.
+  tracks = account.tracks ?? [];
   playlists = account.playlists.map((playlist) => ({
     ...playlist,
     trackIds: Array.isArray(playlist.trackIds) ? playlist.trackIds.filter((id) => typeof id === "string") : [],
@@ -371,9 +380,14 @@ function applyAccountState(account: Account): void {
 
 async function saveCurrentAccountState(): Promise<void> {
   if (!currentAccount) return;
+  // O6: clone only settings + playback position (and scalar queue state) on
+  // account switch. Tracks live in the shared track store and are repopulated
+  // by refreshTracks() after switching, so don't structured-clone tracks with
+  // their Blob audio data on every switch.
   const updated: Account = {
-    ...currentAccount,
-    tracks,
+    id: currentAccount.id,
+    username: currentAccount.username,
+    createdAt: currentAccount.createdAt,
     playlists,
     queueTrackIds,
     currentTrackId,
@@ -583,7 +597,9 @@ async function restorePlaybackPosition(): Promise<void> {
 }
 
 function openDatabase(): Promise<IDBDatabase> {
-  return new Promise((resolve, reject) => {
+  if (databaseConnection) return Promise.resolve(databaseConnection);
+  if (databasePromise) return databasePromise;
+  databasePromise = new Promise((resolve, reject) => {
     const request = indexedDB.open(databaseName, databaseVersion);
     request.onupgradeneeded = () => {
       const database = request.result;
@@ -600,9 +616,28 @@ function openDatabase(): Promise<IDBDatabase> {
         database.createObjectStore(accountsStoreName, { keyPath: "id" });
       }
     };
-    request.onsuccess = () => resolve(request.result);
-    request.onerror = () => reject(request.error ?? new Error("Could not open the local music library."));
+    request.onsuccess = () => {
+      const database = request.result;
+      databaseConnection = database;
+      database.onclose = () => {
+        databaseConnection = null;
+        databasePromise = null;
+      };
+      database.onerror = () => {
+        databaseConnection = null;
+        databasePromise = null;
+      };
+      database.onversionchange = () => {
+        database.close();
+      };
+      resolve(database);
+    };
+    request.onerror = () => {
+      databasePromise = null;
+      reject(request.error ?? new Error("Could not open the local music library."));
+    };
   });
+  return databasePromise;
 }
 
 function withStore<T>(
@@ -619,11 +654,9 @@ function withStore<T>(
     };
     request.onerror = () => reject(request.error ?? new Error("Could not access the local music library."));
     transaction.onabort = () => {
-      database.close();
       reject(transaction.error ?? new Error("The library update was interrupted."));
     };
     transaction.oncomplete = () => {
-      database.close();
       if (result) resolve(result.value);
       else reject(new Error("The library transaction completed without a result."));
     };
@@ -666,21 +699,29 @@ function persistListeningBatch(batch: ListeningBucket[]): Promise<void> {
   return openDatabase().then((database) => new Promise<void>((resolve, reject) => {
     const transaction = database.transaction(listeningStoreName, "readwrite");
     const store = transaction.objectStore(listeningStoreName);
-    for (const update of batch) {
-      const request = store.get(update.id) as IDBRequest<ListeningBucket | undefined>;
-      request.onsuccess = () => {
-        const existing = request.result;
-        store.put({ ...update, milliseconds: update.milliseconds + (existing?.milliseconds ?? 0) });
-      };
-    }
-    transaction.oncomplete = () => {
-      database.close();
-      resolve();
+    const getAll = store.getAll();
+    const existingById = new Map<string, number>();
+    getAll.onsuccess = () => {
+      for (const bucket of getAll.result as ListeningBucket[]) {
+        existingById.set(bucket.id, bucket.milliseconds);
+      }
+      let pending = batch.length;
+      if (pending === 0) {
+        resolve();
+        return;
+      }
+      for (const update of batch) {
+        const total = update.milliseconds + (existingById.get(update.id) ?? 0);
+        const request = store.put({ ...update, milliseconds: total });
+        request.onsuccess = () => {
+          pending -= 1;
+          if (pending === 0) resolve();
+        };
+        request.onerror = () => reject(request.error ?? new Error("Listening history could not be saved."));
+      }
     };
-    transaction.onabort = () => {
-      database.close();
-      reject(transaction.error ?? new Error("Listening history could not be saved."));
-    };
+    getAll.onerror = () => reject(getAll.error ?? new Error("Listening history could not be saved."));
+    transaction.onabort = () => reject(transaction.error ?? new Error("Listening history could not be saved."));
     transaction.onerror = () => reject(transaction.error ?? new Error("Listening history could not be saved."));
   }));
 }
@@ -738,6 +779,8 @@ function flushListening(): Promise<void> {
   return listeningFlush;
 }
 
+let lastSampledAt = 0;
+
 function sampleListeningTime(includePauseBoundary = false): void {
   const trackId = currentTrackId;
   const mediaTime = audio.currentTime;
@@ -746,6 +789,12 @@ function sampleListeningTime(includePauseBoundary = false): void {
     lastListenSample = null;
     return;
   }
+
+  // Throttle sampled listening credits to at most once per second (O5: <= 1 Hz).
+  // Boundary events (pause/seek/ended/pagehide) are still honored immediately
+  // via includePauseBoundary so no credit is lost at track edges.
+  if (!includePauseBoundary && wallTime - lastSampledAt < 1000) return;
+  lastSampledAt = wallTime;
 
   const previous = lastListenSample;
   lastListenSample = { trackId, mediaTime, wallTime };
@@ -1455,10 +1504,23 @@ function clearStandbyTrack(): void {
   standbyTrackId = null;
 }
 
+function cleanupCrossfadeGains(): void {
+  if (crossfadeOutGain) {
+    crossfadeOutGain.disconnect();
+    crossfadeOutGain = null;
+  }
+  if (crossfadeInGain) {
+    crossfadeInGain.disconnect();
+    crossfadeInGain = null;
+  }
+}
+
 function cancelCrossfade(): void {
   if (crossfadeStarted) {
     crossfadeGeneration++;
     crossfadeStarted = false;
+    cleanupCrossfadeGains();
+    connectAudioElement(audio);
     audio.volume = playbackVolume;
     clearStandbyTrack();
   }
@@ -1482,7 +1544,7 @@ function prepareStandbyTrack(): void {
 
 async function startCrossfade(): Promise<void> {
   const next = nextTrackCandidate();
-  if (!next || next.id === currentTrackId || !rustCore || crossfadeSeconds <= 0
+  if (!next || next.id === currentTrackId || crossfadeSeconds <= 0
     || segmentRepeatEnabled || sleepAtTrackEnd || repeatTrack || crossfadeStarted) return;
   if (standbyTrackId !== next.id) prepareStandbyTrack();
   if (standbyTrackId !== next.id) return;
@@ -1490,30 +1552,73 @@ async function startCrossfade(): Promise<void> {
   crossfadeStarted = true;
   const generation = ++crossfadeGeneration;
   const previousTrackId = currentTrackId;
+  const durationMilliseconds = crossfadeSeconds * 1000;
   try {
+    // O4: replace the 24ms main-thread Rust polling loop with Web Audio API
+    // gain ramps. AudioContext is created/resumed inside prepareAudioContext
+    // (resume is gated behind a user gesture on Android WebView, so unlock is
+    // safe). Rust is still used for credited-ms / loop math; it is not needed
+    // for per-frame crossfade gain anymore.
     await prepareAudioContext(standbyAudio);
-    standbyAudio.volume = 0;
+    if (!audioContext) throw new Error("Audio context unavailable.");
+
+    cleanupCrossfadeGains();
+
+    // Gain nodes sit between each track's media source and the destination.
+    // HTMLMediaElement volume is kept at 1; we fade via the gain nodes so the
+    // Web Audio graph drives the curve instead of a JS timer.
+    crossfadeOutGain = audioContext.createGain();
+    crossfadeInGain = audioContext.createGain();
+
+    connectAudioElement(audio);
+    const audioSource = audioSources.get(audio)!;
+    audioSource.disconnect();
+    audioSource.connect(crossfadeOutGain);
+    crossfadeOutGain.connect(audioContext.destination);
+
+    connectAudioElement(standbyAudio);
+    const standbySource = audioSources.get(standbyAudio)!;
+    standbySource.disconnect();
+    standbySource.connect(crossfadeInGain);
+    crossfadeInGain.connect(audioContext.destination);
+
+    const now = audioContext.currentTime;
+    const duration = durationMilliseconds / 1000;
+
+    // linearRampToValueAtTime drives the curve (per O4). HTMLMediaElement
+    // volume multiplies with the gain node, so keep the playing track's
+    // volume at playbackVolume (no jump at ramp start: playbackVolume x 1)
+    // and set the standby track to 1 so its gain ramp is audible
+    // (silent at ramp start: 1 x 0, full at ramp end: 1 x 1).
+    crossfadeOutGain.gain.setValueAtTime(1, now);
+    crossfadeOutGain.gain.linearRampToValueAtTime(0, now + duration);
+    crossfadeInGain.gain.setValueAtTime(0, now);
+    crossfadeInGain.gain.linearRampToValueAtTime(1, now + duration);
+
+    standbyAudio.volume = 1;
     await standbyAudio.play();
-    const start = performance.now();
-    const durationMilliseconds = crossfadeSeconds * 1000;
-    while (true) {
-      if (generation !== crossfadeGeneration) return;
-      const progress = Math.min(1, (performance.now() - start) / durationMilliseconds);
-      audio.volume = playbackVolume * rustCore.crossfadeOutGain(progress);
-      standbyAudio.volume = playbackVolume * rustCore.crossfadeInGain(progress);
-      if (progress >= 1) break;
-      await new Promise((resolve) => window.setTimeout(resolve, 24));
-    }
 
     const finishedTrackId = next.id;
     const oldAudio = audio;
     const oldUrl = currentAudioUrl;
+
+    // Swap tracks once the ramp completes. If the crossfade was cancelled,
+    // crossfadeGeneration has changed and we bail out below; the timer firing
+    // late just resolves an already-settled promise (a no-op).
+    await new Promise<void>((resolve) => {
+      window.setTimeout(resolve, durationMilliseconds);
+    });
+    if (generation !== crossfadeGeneration) return;
+
     oldAudio.pause();
     audio = standbyAudio;
     currentAudioUrl = standbyAudioUrl;
     standbyAudio = oldAudio;
     standbyAudioUrl = null;
     standbyTrackId = null;
+    cleanupCrossfadeGains();
+    connectAudioElement(audio);
+    audio.volume = playbackVolume;
     standbyAudio.volume = 0;
     standbyAudio.removeAttribute("src");
     standbyAudio.load();
@@ -1527,7 +1632,6 @@ async function startCrossfade(): Promise<void> {
     void updateMediaMetadata();
     void updateMediaPlaybackState("playing");
     renderCollections();
-    audio.volume = playbackVolume;
   } catch (error) {
     if (generation !== crossfadeGeneration) return;
     cancelCrossfade();
@@ -1629,7 +1733,9 @@ async function refreshTracks(): Promise<void> {
   }));
   const updatedById = new Map(updatedTracks.map((track) => [track.id, track]));
   for (const [id, cover] of coverUrls) {
-    if (updatedById.get(id)?.cover !== cover.blob) {
+    if (!updatedById.has(id)) {
+      // O3: revoke cover object URLs when tracks leave the library so they
+      // don't accumulate in memory beyond the current grid.
       URL.revokeObjectURL(cover.url);
       coverUrls.delete(id);
     }
