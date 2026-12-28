@@ -10,6 +10,9 @@
     "test:rust": "npm run wasm:build && node scripts/test-wasm.mjs",
     "preview": "vite preview",
     "typecheck": "tsc --noEmit",
+    "lint": "eslint src --ext .ts",
+    "lint:fix": "eslint src --ext .ts --fix",
+    "format": "prettier --write \"src/**/*.ts\" \"index.html\" \"README.md\"",
     "android:sync": "npm run build && cap sync android"
   },
   "dependencies": {
@@ -20,7 +23,13 @@
   },
   "devDependencies": {
     "@capacitor/cli": "^9.2.0",
+    "@eslint/js": "^10.0.1",
     "@types/node": "^22.15.30",
+    "@typescript-eslint/eslint-plugin": "^8.79.0",
+    "@typescript-eslint/parser": "^8.79.0",
+    "eslint": "^10.17.0",
+    "eslint-config-prettier": "^10.2.0",
+    "prettier": "^3.10.3",
     "typescript": "^5.8.3",
     "vite": "^6.3.5"
   }

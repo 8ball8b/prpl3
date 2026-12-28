@@ -103,6 +103,9 @@ const listeningStoreName = "listening";
 const playlistStoreName = "playlists";
 const queueStorageKey = "prpl3-queue";
 const playbackPositionStorageKey = "prpl3-playback-position";
+// O7: restoreBackup writes in chunks so a large backup never blocks a single
+// IDB transaction and stays under per-transaction byte limits.
+const restoreChunkSize = 50;
 let databaseConnection: IDBDatabase | null = null;
 let databasePromise: Promise<IDBDatabase> | null = null;
 const app = document.querySelector<HTMLDivElement>("#app")!;
@@ -1947,6 +1950,7 @@ async function restoreBackup(file: File | undefined): Promise<void> {
     const coverData = item.cover as { type?: unknown; data?: unknown } | null | undefined;
     if (typeof item.id !== "string" || typeof item.title !== "string" || typeof item.artist !== "string"
       || typeof item.album !== "string" || typeof item.fileName !== "string" || typeof item.addedAt !== "number"
+      || !Number.isFinite(item.addedAt) || item.addedAt < 0
       || typeof audioData?.data !== "string") {
       throw new Error(t("The backup contains an invalid song record."));
     }
@@ -1957,10 +1961,10 @@ async function restoreBackup(file: File | undefined): Promise<void> {
       album: item.album,
       fileName: item.fileName,
       addedAt: item.addedAt,
-      loopStart: typeof item.loopStart === "number" ? item.loopStart : null,
-      loopEnd: typeof item.loopEnd === "number" ? item.loopEnd : null,
+      loopStart: typeof item.loopStart === "number" && Number.isFinite(item.loopStart) ? item.loopStart : null,
+      loopEnd: typeof item.loopEnd === "number" && Number.isFinite(item.loopEnd) ? item.loopEnd : null,
       favorite: item.favorite === true,
-      playCount: typeof item.playCount === "number" && Number.isFinite(item.playCount) ? item.playCount : 0,
+      playCount: typeof item.playCount === "number" && Number.isFinite(item.playCount) && item.playCount >= 0 ? item.playCount : 0,
       audio: base64ToBlob({ type: typeof audioData.type === "string" ? audioData.type : "audio/mpeg", data: audioData.data }),
       cover: coverData && typeof coverData.data === "string"
         ? base64ToBlob({ type: typeof coverData.type === "string" ? coverData.type : "image/jpeg", data: coverData.data })
@@ -1973,10 +1977,13 @@ async function restoreBackup(file: File | undefined): Promise<void> {
     if (typeof item.id !== "string" || typeof item.name !== "string" || !Array.isArray(item.trackIds)) {
       throw new Error(t("The backup contains an invalid playlist record."));
     }
+    if (typeof item.createdAt !== "number" || !Number.isFinite(item.createdAt) || item.createdAt < 0) {
+      throw new Error(t("The backup contains an invalid playlist record."));
+    }
     return {
       id: item.id,
       name: item.name,
-      createdAt: typeof item.createdAt === "number" ? item.createdAt : Date.now(),
+      createdAt: item.createdAt,
       trackIds: item.trackIds.filter((id): id is string => typeof id === "string"),
     };
   });
@@ -2000,35 +2007,62 @@ async function restoreBackup(file: File | undefined): Promise<void> {
   });
 
   const database = await openDatabase();
-  await new Promise<void>((resolve, reject) => {
-    const transaction = database.transaction([trackStoreName, playlistStoreName, listeningStoreName], "readwrite");
-    const trackStore = transaction.objectStore(trackStoreName);
-    const playlistStore = transaction.objectStore(playlistStoreName);
-    const listeningStore = transaction.objectStore(listeningStoreName);
-    restoredTracks.forEach((track) => trackStore.put(track));
-    restoredPlaylists.forEach((playlist) => playlistStore.put(playlist));
-    for (const bucket of restoredListening) {
-      const request = listeningStore.get(bucket.id) as IDBRequest<ListeningBucket | undefined>;
-      request.onsuccess = () => {
-        const existing = request.result;
-        listeningStore.put({
-          ...bucket,
-          milliseconds: Math.max(bucket.milliseconds, existing?.milliseconds ?? 0),
-        });
-      };
-    }
-    transaction.oncomplete = () => {
-      database.close();
-      resolve();
-    };
-    transaction.onabort = () => {
-      database.close();
-      reject(transaction.error ?? new Error("Restoring the backup was interrupted."));
-    };
-    transaction.onerror = () => reject(transaction.error ?? new Error("The backup could not be restored."));
-  });
+  await writeRestoredTracksInChunks(database, restoredTracks);
+  await writeRestoredPlaylistsInChunks(database, restoredPlaylists);
+  await writeRestoredListeningInChunks(database, restoredListening);
   await refreshTracks();
   showToast(t("Restored {tracks} songs and {playlists} playlists.", { tracks: restoredTracks.length, playlists: restoredPlaylists.length }));
+}
+
+async function writeRestoredTracksInChunks(database: IDBDatabase, tracks: Track[]): Promise<void> {
+  for (let offset = 0; offset < tracks.length; offset += restoreChunkSize) {
+    await new Promise<void>((resolve, reject) => {
+      const chunk = tracks.slice(offset, offset + restoreChunkSize);
+      const transaction = database.transaction(trackStoreName, "readwrite");
+      const store = transaction.objectStore(trackStoreName);
+      chunk.forEach((track) => store.put(track));
+      transaction.oncomplete = () => resolve();
+      transaction.onabort = () => reject(transaction.error ?? new Error("Restoring the backup was interrupted."));
+      transaction.onerror = () => reject(transaction.error ?? new Error("The backup could not be restored."));
+    });
+  }
+}
+
+async function writeRestoredPlaylistsInChunks(database: IDBDatabase, playlists: Playlist[]): Promise<void> {
+  for (let offset = 0; offset < playlists.length; offset += restoreChunkSize) {
+    await new Promise<void>((resolve, reject) => {
+      const chunk = playlists.slice(offset, offset + restoreChunkSize);
+      const transaction = database.transaction(playlistStoreName, "readwrite");
+      const store = transaction.objectStore(playlistStoreName);
+      chunk.forEach((playlist) => store.put(playlist));
+      transaction.oncomplete = () => resolve();
+      transaction.onabort = () => reject(transaction.error ?? new Error("Restoring the backup was interrupted."));
+      transaction.onerror = () => reject(transaction.error ?? new Error("The backup could not be restored."));
+    });
+  }
+}
+
+async function writeRestoredListeningInChunks(database: IDBDatabase, buckets: ListeningBucket[]): Promise<void> {
+  for (let offset = 0; offset < buckets.length; offset += restoreChunkSize) {
+    await new Promise<void>((resolve, reject) => {
+      const chunk = buckets.slice(offset, offset + restoreChunkSize);
+      const transaction = database.transaction(listeningStoreName, "readwrite");
+      const store = transaction.objectStore(listeningStoreName);
+      for (const bucket of chunk) {
+        const request = store.get(bucket.id) as IDBRequest<ListeningBucket | undefined>;
+        request.onsuccess = () => {
+          const existing = request.result;
+          store.put({
+            ...bucket,
+            milliseconds: Math.max(bucket.milliseconds, existing?.milliseconds ?? 0),
+          });
+        };
+      }
+      transaction.oncomplete = () => resolve();
+      transaction.onabort = () => reject(transaction.error ?? new Error("Restoring the backup was interrupted."));
+      transaction.onerror = () => reject(transaction.error ?? new Error("The backup could not be restored."));
+    });
+  }
 }
 
 function updateOverlayState(): void {

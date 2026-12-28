@@ -6,7 +6,7 @@ export default defineConfig({
     alias: [
       {
         find: "react-native-fs",
-        replacement: fileURLToPath(new URL("./src/reactNativeFsStub.ts", import.meta.url)),
+        replacement: fileURLToPath(new URL("./src/emptyFs.ts", import.meta.url)),
       },
     ],
   },
