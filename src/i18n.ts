@@ -13,6 +13,7 @@ const turkishTranslations: Record<string, string> = {
   "Recently added": "Son eklenenler",
   "Title": "Başlık",
   "Artist": "Sanatçı",
+  "Separate multiple artists with commas": "Birden fazla sanatçıyı virgülle ayır",
   "Album": "Albüm",
   "Most played": "En çok çalınan",
   "Favorites first": "Önce favoriler",
@@ -216,6 +217,14 @@ const turkishTranslations: Record<string, string> = {
   "<1 min": "<1 dk",
   "{minutes} tracks": "{minutes} parça",
   "Unknown artist": "Bilinmeyen sanatçı",
+  "Account": "Hesap",
+  "Switch account": "Hesabı değiştir",
+  "New account name": "Yeni hesap adı",
+  "Create account": "Hesap oluştur",
+  "Delete account": "Hesabı sil",
+  "An account with that name already exists.": "Bu isimde bir hesap zaten var.",
+  "Account created.": "Hesap oluşturuldu.",
+  "Switched to account {username}.": "{username} hesabına geçildi.",
 };
 
 export function translate(message: string, language: AppLanguage): string {

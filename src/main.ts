@@ -42,6 +42,34 @@ type OnlineTrackMetadata = {
   collectionName: string;
 };
 
+type AccountSettings = {
+  theme?: ThemeName;
+  uiScale?: number;
+  language?: AppLanguage;
+  compactLibrary?: boolean;
+  rememberLibraryState?: boolean;
+  restorePlayback?: boolean;
+  reduceMotion?: boolean;
+  highContrast?: boolean;
+  crossfadeSeconds?: number;
+  playbackVolume?: number;
+  normalizationEnabled?: boolean;
+  gaplessEnabled?: boolean;
+  defaultSort?: string;
+};
+
+type Account = {
+  id: string;
+  username: string;
+  createdAt: number;
+  tracks: Track[];
+  playlists: Playlist[];
+  queueTrackIds: string[];
+  currentTrackId: string | null;
+  playbackPosition: { trackId: string; position: number } | null;
+  settings: AccountSettings;
+};
+
 declare global {
   interface Window {
     prpl3MetadataJsonp?: (result: unknown) => void;
@@ -67,7 +95,7 @@ type ParsedTags = {
 };
 
 const databaseName = "prpl3-library";
-const databaseVersion = 3;
+const databaseVersion = 4;
 const trackStoreName = "tracks";
 const listeningStoreName = "listening";
 const playlistStoreName = "playlists";
@@ -163,6 +191,11 @@ let listeningFlushTimer = 0;
 let lastOnlineMetadataLookup = 0;
 let metadataLookupQueue = Promise.resolve();
 
+const accountsStoreName = "accounts";
+const currentAccountKey = "prpl3-current-account";
+let accounts: Account[] = [];
+let currentAccount: Account | null = null;
+
 const audioFileExtensions = new Set([
   ".mp3", ".wav", ".ogg", ".oga", ".opus", ".m4a", ".aac", ".flac", ".aiff", ".aif", ".amr",
 ]);
@@ -178,8 +211,28 @@ function displayTitle(title: string): string {
   return title === "Untitled track" ? t("Untitled track") : title;
 }
 
+function parseArtistList(value: string): string[] {
+  const artists = new Map<string, string>();
+  for (const artist of value.split(/[;,\n]+/).map((name) => name.trim()).filter(Boolean)) {
+    if (artist.toLocaleLowerCase() === "unknown artist") continue;
+    const key = artist.toLocaleLowerCase();
+    if (!artists.has(key)) artists.set(key, artist);
+  }
+  return [...artists.values()];
+}
+
+function serializeArtistList(value: string): string {
+  return parseArtistList(value).join(", ");
+}
+
 function displayArtist(artist: string): string {
-  return artist === "Unknown artist" ? t("Unknown artist") : artist;
+  const artists = parseArtistList(artist);
+  return artists.length ? artists.join(", ") : t("Unknown artist");
+}
+
+function getArtistSuggestions(): string[] {
+  return [...new Set(tracks.flatMap((track) => parseArtistList(track.artist)))]
+    .sort((a, b) => a.localeCompare(b));
 }
 
 function localizedError(error: unknown, fallback: string): string {
@@ -227,6 +280,177 @@ function persistQueue(): void {
 
 queueTrackIds = loadQueue();
 
+function getAllAccounts(): Promise<Account[]> {
+  return withStore(accountsStoreName, "readonly", (store) => store.getAll());
+}
+
+function saveAccount(account: Account): Promise<IDBValidKey> {
+  return withStore(accountsStoreName, "readwrite", (store) => store.put(account));
+}
+
+function deleteAccountStore(id: string): Promise<undefined> {
+  return withStore(accountsStoreName, "readwrite", (store) => store.delete(id));
+}
+
+function captureAccountSettings(): AccountSettings {
+  return {
+    theme: themeName,
+    uiScale,
+    language,
+    compactLibrary,
+    rememberLibraryState,
+    restorePlayback,
+    reduceMotion,
+    highContrast,
+    crossfadeSeconds,
+    playbackVolume,
+    normalizationEnabled,
+    gaplessEnabled,
+    defaultSort,
+  };
+}
+
+function applyAccountSettings(settings: AccountSettings): void {
+  if (settings.theme && Object.prototype.hasOwnProperty.call(themePalettes, settings.theme)) {
+    themeName = settings.theme;
+  }
+  if (Number.isFinite(settings.uiScale)) uiScale = settings.uiScale!;
+  if (settings.language === "en" || settings.language === "tr") language = settings.language;
+  if (typeof settings.compactLibrary === "boolean") compactLibrary = settings.compactLibrary;
+  if (typeof settings.rememberLibraryState === "boolean") rememberLibraryState = settings.rememberLibraryState;
+  if (typeof settings.restorePlayback === "boolean") restorePlayback = settings.restorePlayback;
+  if (typeof settings.reduceMotion === "boolean") reduceMotion = settings.reduceMotion;
+  if (typeof settings.highContrast === "boolean") highContrast = settings.highContrast;
+  if ([0, 3, 5, 8, 12].includes(settings.crossfadeSeconds ?? 0)) crossfadeSeconds = settings.crossfadeSeconds!;
+  if (Number.isFinite(settings.playbackVolume)) playbackVolume = settings.playbackVolume!;
+  if (typeof settings.normalizationEnabled === "boolean") normalizationEnabled = settings.normalizationEnabled;
+  if (typeof settings.gaplessEnabled === "boolean") gaplessEnabled = settings.gaplessEnabled;
+  if (typeof settings.defaultSort === "string") defaultSort = settings.defaultSort;
+  applyStaticTranslations();
+  applyAppearanceSettings();
+}
+
+async function loadAccounts(): Promise<void> {
+  try {
+    accounts = await getAllAccounts();
+    const savedId = localStorage.getItem(currentAccountKey);
+    if (savedId) {
+      currentAccount = accounts.find((account) => account.id === savedId) ?? null;
+    }
+    if (!currentAccount && accounts.length) currentAccount = accounts[0];
+    if (currentAccount) applyAccountState(currentAccount);
+  } catch {
+    accounts = [];
+    currentAccount = null;
+  }
+}
+
+function applyAccountState(account: Account): void {
+  tracks = account.tracks;
+  playlists = account.playlists.map((playlist) => ({
+    ...playlist,
+    trackIds: Array.isArray(playlist.trackIds) ? playlist.trackIds.filter((id) => typeof id === "string") : [],
+  }));
+  queueTrackIds = account.queueTrackIds.filter((id): id is string => typeof id === "string");
+  currentTrackId = account.currentTrackId && tracks.some((track) => track.id === account.currentTrackId)
+    ? account.currentTrackId
+    : null;
+  const playbackPosition = account.playbackPosition;
+  if (playbackPosition && playbackPosition.trackId && currentTrackId
+    && typeof playbackPosition.position === "number") {
+    const track = tracks.find((item) => item.id === playbackPosition.trackId);
+    if (track) {
+      localStorage.setItem(playbackPositionStorageKey, JSON.stringify({
+        trackId: currentTrackId,
+        position: playbackPosition.position,
+      }));
+    }
+  }
+  applyAccountSettings(account.settings);
+}
+
+async function saveCurrentAccountState(): Promise<void> {
+  if (!currentAccount) return;
+  const updated: Account = {
+    ...currentAccount,
+    tracks,
+    playlists,
+    queueTrackIds,
+    currentTrackId,
+    playbackPosition: currentTrackId && Number.isFinite(audio.currentTime)
+      ? { trackId: currentTrackId, position: audio.currentTime }
+      : null,
+    settings: captureAccountSettings(),
+  };
+  accounts = accounts.map((account) => account.id === updated.id ? updated : account);
+  await saveAccount(updated);
+  if (localStorage.getItem(currentAccountKey) !== updated.id) {
+    localStorage.setItem(currentAccountKey, updated.id);
+  }
+}
+
+async function createAccount(username: string): Promise<Account> {
+  const existing = accounts.find((account) => account.username.toLocaleLowerCase() === username.toLocaleLowerCase());
+  if (existing) throw new Error(t("An account with that name already exists."));
+  const account: Account = {
+    id: crypto.randomUUID(),
+    username: username.trim(),
+    createdAt: Date.now(),
+    tracks: [],
+    playlists: [],
+    queueTrackIds: [],
+    currentTrackId: null,
+    playbackPosition: null,
+    settings: {},
+  };
+  accounts = [...accounts, account];
+  await saveAccount(account);
+  localStorage.setItem(currentAccountKey, account.id);
+  currentAccount = account;
+  applyAccountState(account);
+  return account;
+}
+
+async function switchAccount(accountId: string): Promise<void> {
+  const account = accounts.find((item) => item.id === accountId);
+  if (!account || account === currentAccount) return;
+  await saveCurrentAccountState();
+  currentAccount = account;
+  localStorage.setItem(currentAccountKey, account.id);
+  applyAccountState(account);
+  void refreshTracks();
+  renderSettings();
+  renderLibrary();
+  renderPlayer();
+  renderCollections();
+  showToast(t("Switched to account {username}.", { username: account.username }));
+}
+
+async function deleteAccount(accountId: string): Promise<void> {
+  const account = accounts.find((item) => item.id === accountId);
+  if (!account) return;
+  accounts = accounts.filter((item) => item.id !== accountId);
+  await deleteAccountStore(accountId);
+  if (currentAccount?.id === accountId) {
+    currentAccount = accounts[0] ?? null;
+    localStorage.setItem(currentAccountKey, currentAccount?.id ?? "");
+    if (currentAccount) {
+      await saveCurrentAccountState();
+      applyAccountState(currentAccount);
+    } else {
+      tracks = [];
+      playlists = [];
+      queueTrackIds = [];
+      currentTrackId = null;
+    }
+  }
+  void refreshTracks();
+  renderSettings();
+  renderLibrary();
+  renderPlayer();
+  renderCollections();
+}
+
 function applyAppearanceSettings(): void {
   const palette = themePalettes[themeName];
   const root = document.documentElement;
@@ -256,6 +480,21 @@ function renderSettings(): void {
   document.querySelector<HTMLInputElement>("#gapless-toggle")!.checked = gaplessEnabled;
   document.querySelector<HTMLInputElement>("#reduce-motion-toggle")!.checked = reduceMotion;
   document.querySelector<HTMLInputElement>("#high-contrast-toggle")!.checked = highContrast;
+  void renderAccountsDropdown();
+}
+
+function renderAccountsDropdown(): void {
+  const select = document.querySelector<HTMLSelectElement>("#account-select");
+  if (!select) return;
+  const currentValue = select.value;
+  select.innerHTML = accounts.map((account) => `
+    <option value="${escapeHtml(account.id)}" ${account.id === (currentAccount?.id ?? "") ? "selected" : ""}>
+      ${escapeHtml(account.username)}
+    </option>
+  `).join("");
+  if (currentValue && [...select.options].some((option) => option.value === currentValue)) {
+    select.value = currentValue;
+  }
 }
 
 function persistPlaybackPosition(force = false): void {
@@ -356,6 +595,9 @@ function openDatabase(): Promise<IDBDatabase> {
       }
       if (!database.objectStoreNames.contains(playlistStoreName)) {
         database.createObjectStore(playlistStoreName, { keyPath: "id" });
+      }
+      if (!database.objectStoreNames.contains(accountsStoreName)) {
+        database.createObjectStore(accountsStoreName, { keyPath: "id" });
       }
     };
     request.onsuccess = () => resolve(request.result);
@@ -669,8 +911,9 @@ function parseOnlineMetadata(result: unknown, title: string, artist: string): On
       && normalizeMetadataSearch(entry.trackName) === normalizedTitle
       && typeof entry.artistName === "string";
   });
-  const artistMatches = artist
-    ? titleMatches.filter((entry) => normalizeMetadataSearch(String(entry.artistName)) === normalizeMetadataSearch(artist))
+  const expectedArtist = parseArtistList(artist)[0] ?? "";
+  const artistMatches = expectedArtist
+    ? titleMatches.filter((entry) => normalizeMetadataSearch(String(entry.artistName)) === normalizeMetadataSearch(expectedArtist))
     : titleMatches;
   const distinctArtists = new Set(artistMatches.map((entry) => normalizeMetadataSearch(String(entry.artistName))));
   if (!artistMatches.length || distinctArtists.size !== 1) return null;
@@ -696,7 +939,7 @@ async function lookupOnlineMetadata(title: string, artist: string): Promise<Onli
   lastOnlineMetadataLookup = Date.now();
 
   const parameters = new URLSearchParams({
-    term: [title, artist].filter(Boolean).join(" "),
+    term: [title, parseArtistList(artist)[0]].filter(Boolean).join(" "),
     media: "music",
     entity: "song",
     limit: "25",
@@ -1027,8 +1270,7 @@ function renderNowPlaying(): void {
 }
 
 function renderTrackDetails(track: Track): string {
-  const artists = [...new Set(tracks.map((item) => item.artist.trim()).filter((artist) => artist && artist !== "Unknown artist"))]
-    .sort((a, b) => a.localeCompare(b));
+  const artists = getArtistSuggestions();
   const albums = [...new Set(tracks.map((item) => item.album.trim()).filter((album) => album && album !== "Unknown album"))]
     .sort((a, b) => a.localeCompare(b));
   return `
@@ -1037,7 +1279,7 @@ function renderTrackDetails(track: Track): string {
       ${coverMarkup(track, "details-cover")}
       <form id="details-form" class="details-form">
         <label>${t("Title")}<input name="title" maxlength="160" required value="${escapeHtml(displayTitle(track.title))}" /></label>
-        <label>${t("Artist")}<input name="artist" maxlength="160" list="artist-suggestions" value="${escapeHtml(track.artist === "Unknown artist" ? "" : track.artist)}" /></label>
+        <label>${t("Artists")}<input name="artist" maxlength="320" list="artist-suggestions" placeholder="${escapeHtml(t("Separate multiple artists with commas"))}" value="${escapeHtml(parseArtistList(track.artist).join(", "))}" /></label>
         <datalist id="artist-suggestions">${artists.map((artist) => `<option value="${escapeHtml(artist)}"></option>`).join("")}</datalist>
         <label>${t("Album")}<input name="album" maxlength="160" list="album-suggestions" value="${escapeHtml(track.album)}" /></label>
         <datalist id="album-suggestions">${albums.map((album) => `<option value="${escapeHtml(album)}"></option>`).join("")}</datalist>
@@ -1098,13 +1340,18 @@ async function refreshStats(): Promise<void> {
   for (const bucket of periodBuckets) {
     const track = tracksById.get(bucket.trackId);
     const rawArtist = track?.artist ?? bucket.artist;
-    const artist = displayArtist(rawArtist);
+    const creditedArtists = parseArtistList(rawArtist);
+    const artists = creditedArtists.length ? creditedArtists : [t("Unknown artist")];
+    const artist = artists.join(", ");
     const rawAlbum = (track?.album ?? bucket.album).trim();
     const album = rawAlbum === "Unknown album" ? "" : rawAlbum;
     totalMilliseconds += bucket.milliseconds;
-    artistTotals.set(artist, (artistTotals.get(artist) ?? 0) + bucket.milliseconds);
+    for (const creditedArtist of artists) {
+      artistTotals.set(creditedArtist, (artistTotals.get(creditedArtist) ?? 0) + bucket.milliseconds);
+    }
     const single = album.length === 0;
-    const albumKey = single ? `single:${bucket.trackId}` : `${album} · ${artist}`;
+    const artistKey = artists.map((creditedArtist) => creditedArtist.toLocaleLowerCase()).sort().join("\u0000");
+    const albumKey = single ? `single:${bucket.trackId}` : `${album} · ${artistKey}`;
     const albumName = single
       ? `${displayTitle(track?.title ?? bucket.title ?? t("Single"))} · ${artist}`
       : `${album} · ${artist}`;
@@ -1435,7 +1682,7 @@ async function importFiles(files: FileList | null): Promise<void> {
     const track: Track = {
       id: crypto.randomUUID(),
       title: tags.title?.trim() || fallbackTitle(file.name),
-      artist: tags.artist?.trim() || "Unknown artist",
+      artist: serializeArtistList(tags.artist ?? "") || "Unknown artist",
       album: tags.album?.trim() || "",
       fileName: file.name,
       audio: file,
@@ -1492,7 +1739,7 @@ async function saveDetails(form: HTMLFormElement): Promise<void> {
   const updatedTrack: Track = {
     ...track,
     title,
-    artist: String(fields.get("artist") ?? "").trim() || "Unknown artist",
+    artist: serializeArtistList(String(fields.get("artist") ?? "")) || "Unknown artist",
     album: String(fields.get("album") ?? "").trim(),
     favorite: track.favorite,
   };
@@ -2029,6 +2276,25 @@ app.addEventListener("click", (event) => {
     showToast(t("Couldn't export backup: {error}", { error: localizedError(error, "storage error") }), true);
   });
   if (action === "import-backup") backupInput.click();
+  if (action === "create-account") {
+    const input = document.querySelector<HTMLInputElement>("#new-account-input");
+    if (!input?.value.trim()) {
+      showToast(t("Enter a name for your new account."), true);
+      return;
+    }
+    void createAccount(input.value.trim()).catch((error: unknown) => {
+      showToast(t("Couldn't create account: {error}", { error: localizedError(error, "storage error") }), true);
+    }).finally(() => {
+      input.value = "";
+      void renderAccountsDropdown();
+    });
+  }
+  if (action === "delete-account" && currentAccount) {
+    void deleteAccount(currentAccount.id).catch((error: unknown) => {
+      showToast(t("Couldn't delete account: {error}", { error: localizedError(error, "storage error") }), true);
+    });
+  }
+  if (action === "switch-account" && id) void switchAccount(id);
   if (action === "toggle-play") {
     if (currentTrackId) void playTrack(currentTrackId);
   }
@@ -2103,6 +2369,24 @@ searchInput.addEventListener("input", () => {
   if (rememberLibraryState) localStorage.setItem("prpl3-search", searchInput.value);
   renderLibrary();
 });
+
+app.addEventListener("input", (event) => {
+  const input = event.target;
+  if (!(input instanceof HTMLInputElement) || input.name !== "artist" || input.form?.id !== "details-form") return;
+  const separatorIndex = Math.max(input.value.lastIndexOf(","), input.value.lastIndexOf(";"));
+  const committedText = separatorIndex >= 0 ? input.value.slice(0, separatorIndex) : "";
+  const committedArtists = new Set(parseArtistList(committedText).map((artist) => artist.toLocaleLowerCase()));
+  const prefix = committedText ? `${parseArtistList(committedText).join(", ")}, ` : "";
+  const query = input.value.slice(separatorIndex + 1).trim().toLocaleLowerCase();
+  const suggestions = getArtistSuggestions()
+    .filter((artist) => artist.toLocaleLowerCase().startsWith(query) && !committedArtists.has(artist.toLocaleLowerCase()));
+  input.list?.replaceChildren(...suggestions.map((artist) => {
+    const option = document.createElement("option");
+    option.value = `${prefix}${artist}`;
+    return option;
+  }));
+});
+
 document.querySelector<HTMLSelectElement>("#sort-select")!.addEventListener("change", () => {
   if (rememberLibraryState) localStorage.setItem("prpl3-sort", document.querySelector<HTMLSelectElement>("#sort-select")!.value);
   renderLibrary();
@@ -2143,6 +2427,11 @@ settingsOverlay.addEventListener("change", (event) => {
     localStorage.setItem("prpl3-theme", themeName);
     applyAppearanceSettings();
     showToast(t("{theme} theme applied.", { theme: target.options[target.selectedIndex].text }));
+  }
+  if (target instanceof HTMLSelectElement && target.id === "account-select") {
+    void switchAccount(target.value).catch((error: unknown) => {
+      showToast(t("Couldn't switch account: {error}", { error: localizedError(error, "storage error") }), true);
+    });
   }
   if (target instanceof HTMLSelectElement && target.id === "settings-sort-select") {
     defaultSort = target.value;
@@ -2365,6 +2654,7 @@ applyAppearanceSettings();
 async function initialize(): Promise<void> {
   try {
     rustCore = await loadRustCore();
+    await loadAccounts();
     await refreshTracks();
     try {
       await restorePlaybackPosition();

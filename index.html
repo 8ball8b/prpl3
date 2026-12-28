@@ -139,6 +139,17 @@
             <label class="settings-toggle"><input id="reduce-motion-toggle" type="checkbox" /> <span data-i18n="Reduce motion">Reduce motion</span></label>
             <label class="settings-toggle"><input id="high-contrast-toggle" type="checkbox" /> <span data-i18n="High contrast">High contrast</span></label>
           </section>
+          <section class="settings-group">
+            <h3 data-i18n="Account">Account</h3>
+            <label class="settings-row"><span data-i18n="Switch account">Switch account</span>
+              <select id="account-select" aria-label="Switch account" data-i18n-aria-label="Switch account"></select>
+            </label>
+            <label class="settings-row"><span data-i18n="New account name">New account name</span>
+              <input id="new-account-input" type="text" placeholder="Account name" data-i18n-placeholder="Account name" maxlength="60" aria-label="New account name" data-i18n-aria-label="New account name" />
+            </label>
+            <button class="button button-secondary button-small" data-action="create-account" type="button" data-i18n="Create account">Create account</button>
+            <button class="button button-secondary button-small text-button" data-action="delete-account" type="button" data-i18n="Delete account">Delete account</button>
+          </section>
         </section>
       </div>
       <div class="overlay" id="stats-overlay" hidden>
