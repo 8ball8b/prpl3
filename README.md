@@ -85,4 +85,4 @@ Rust also calculates the equal-power gains used for crossfades. Browser audio pl
 
 ## Releases
 
-Every push to `origin/main` runs `.github/workflows/build-apk.yml`, which builds the Android APK (Node 24, JDK 21, Rust `wasm32-unknown-unknown`) and publishes it as a release asset on the GitHub Releases page, tagged `v0.2.5-build-{run_number}`.
+Manually by capscwnt.
