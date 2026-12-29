@@ -21,6 +21,7 @@ A lightweight Android music player for your own audio files.
 - Supports gapless transitions, optional crossfade, a sleep timer, and dynamic volume compression.
 - Saves A and B loop points independently per track, and can restore the last track and position paused.
 - Provides Settings for accent color, interface scale, library defaults, playback preferences, and accessibility.
+- Protects accounts with optional passwords hashed locally via Web Crypto PBKDF2-SHA-256 (210k iterations, per-account random salt); no plaintext password is ever stored.
 - Exports and restores a JSON backup of songs, covers, playlists, and listening history.
 - Provides Android background playback and media controls when built with the included Media Session plugin.
 - Locks the Android app to portrait orientation.
