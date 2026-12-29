@@ -1,31 +1,49 @@
-# prpl3
+# prpl3 by capscwnt
 
 A lightweight Android music player for your own audio files. (No self-hosting thats illegal without consent lol)
 
-## What it does
+## Overall features:
 
-- Imports audio files only, including MP3, WAV, OGG/Opus, M4A/AAC, FLAC, AIFF, and AMR.
-- Reads available title, artist, album, and embedded cover-art tags; uses the filename as the title when no title tag is available.
-- When online, optionally looks up missing title, artist, or album metadata through Apple's iTunes Search API. It only applies an exact title match, leaves existing metadata untouched, and keeps all details editable. The lookup sends the track title and known artist as search terms; audio files and cover images are never uploaded.
-- Tracks listening time by day, artist, and album; see totals for this month or year. Past listening follows each track's current artist and album while it remains in your library.
-- Treats tracks with no album as individual singles in album stats. Editing a track later to add an album automatically groups its existing listening history under that album.
-- Saves imported audio, listening history, and library edits locally in IndexedDB.
-- Lets you change a track's title, artist, album, and cover art.
-- Suggests artist and album names already used in your library while editing track details.
-- Supports multiple credited artists separated by commas or semicolons. Each listed artist receives the full listening duration in artist stats; collaborator totals can therefore overlap.
-- Keeps each track's play control immediately before its favorite star.
-- Supports English and Turkish; the first launch follows the device language when it is Turkish and otherwise uses English.
-- Organizes songs into playlists, favorites, and a queue that is saved between launches.
-- Sorts the library and provides shuffle, repeat, and editable A-B loop points, with an in-app explanation of loop controls.
-- Keeps the expanded Track menu scrollable and lets you dismiss it with a downward swipe from the top.
-- Supports gapless transitions, optional crossfade, a sleep timer, and dynamic volume compression.
-- Saves A and B loop points independently per track, and can restore the last track and position paused.
-- Provides Settings for accent color, interface scale, library defaults, playback preferences, and accessibility.
-- Protects accounts with optional passwords hashed locally via Web Crypto PBKDF2-SHA-256 (210k iterations, per-account random salt); no plaintext password is ever stored.
-- Exports and restores a JSON backup of songs, covers, playlists, and listening history.
-- Provides Android background playback and media controls when built with the included Media Session plugin.
-- Locks the Android app to portrait orientation.
-- Keeps the original MP3 untouched. Edited details are saved as prpl3 library data in the current browser.
+ Library & playback
+  - Audio import: MP3, WAV, OGG/Opus, M4A/AAC, FLAC, AIFF, AMR
+  - Metadata reading (title, artist, album, cover art), filename as title fallback
+  - Offline-first IndexedDB storage (prpl3-library v4), no server dependency
+  - Playlists, favorites, and queue persisted between launches
+  - Library sort: recently added, title, artist, album, most played, favorites first
+  - Shuffle, repeat, editable A–B loop points (saved per track)
+  - Gapless transitions, optional crossfade, sleep timer, dynamic volume compression
+  - Restore last track and paused position on relaunch
+  - Android background playback + media controls (Media Session plugin); portrait lock
+
+  Metadata editing
+  - Edit title, artist, album, cover art per track
+  - Artist/album name suggestions from existing library entries
+  - Multiple credited artists (comma or semicolon separated)
+  - Original files left untouched — edits saved as library data only
+
+  Online (optional, opt-in)
+  - iTunes Search API metadata lookup (exact title match only; nothing uploaded)
+  - Listening time tracked by day, artist, album; monthly/yearly totals
+
+  Accounts & security (v3.0.1)
+  - Multiple offline accounts, each isolated: settings, playlists, queue, playback position
+  - Optional per-account passwords — Web Crypto PBKDF2-SHA-256 (210k iterations, per-account 16-byte random salt)
+  - Zero plaintext password storage anywhere
+  - Unlock-and-switch flow: password prompt before entering a protected account
+  - Set / change password controls in Settings
+
+  Backup & restore
+  - JSON export/import of songs, covers, playlists, listening history
+  - Chunked, validated restore for large backups
+
+  UI & accessibility
+  - English + Turkish (auto-detects device language)
+  - Theme colors (purple, blue, teal, rose), interface scale, compact track list
+  - Reduce motion, high contrast toggles
+  - Scrollable track menu, swipe-to-dismiss
+  - Toast notifications for actions and errors
+
+
 
 ## Architecture
 
