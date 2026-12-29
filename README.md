@@ -1,6 +1,6 @@
 # prpl3
 
-A lightweight Android music player for your own audio files.
+A lightweight Android music player for your own audio files. (No self-hosting thats illegal without consent lol)
 
 ## What it does
 
