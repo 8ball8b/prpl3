@@ -225,6 +225,19 @@ const turkishTranslations: Record<string, string> = {
   "An account with that name already exists.": "Bu isimde bir hesap zaten var.",
   "Account created.": "Hesap oluşturuldu.",
   "Switched to account {username}.": "{username} hesabına geçildi.",
+  "Account not found.": "Hesap bulunamadı.",
+  "Enter your current password.": "Geçerli şifrenizi girin.",
+  "Enter the new password.": "Yeni şifrenizi girin.",
+  "Password is required.": "Şifre gereklidir.",
+  "Password must be at least 8 characters.": "Şifre en az 8 karakter olmalıdır.",
+  "Password is too long (max 128 characters).": "Şifre çok uzun (maksimum 128 karakter).",
+  "Incorrect password.": "Yanlış şifre.",
+  "Password updated.": "Şifre güncellendi.",
+  "Enter the password for “{username}.”": "“{username}.” için şifreyi girin.",
+  "This account has no usable password. Set a password before switching to it.": "Bu hesabın kullanılabilir bir şifresi yok. Geçiş yapmadan önce bir şifre ayarlayın.",
+  "Couldn't verify password: {error}": "Şifre doğrulanamadı: {error}",
+  "Couldn't set password: {error}": "Şifre ayarlanamadı: {error}",
+  "Couldn't switch account: {error}": "Hesap değiştirilemedi: {error}",
 };
 
 export function translate(message: string, language: AppLanguage): string {

@@ -149,7 +149,25 @@
             </label>
             <button class="button button-secondary button-small" data-action="create-account" type="button" data-i18n="Create account">Create account</button>
             <button class="button button-secondary button-small text-button" data-action="delete-account" type="button" data-i18n="Delete account">Delete account</button>
+            <button class="button button-secondary button-small" id="set-password-button" data-action="set-password" type="button" data-i18n="Set password">Set password</button>
+            <button class="button button-secondary button-small" id="change-password-button" data-action="change-password" type="button" data-i18n="Change password">Change password</button>
           </section>
+        </section>
+      </div>
+      <div class="overlay" id="password-overlay" hidden>
+        <section class="password-sheet" role="dialog" aria-modal="true" aria-labelledby="password-title">
+          <div class="overlay-heading">
+            <h2 id="password-title" data-i18n="Unlock account">Unlock account</h2>
+            <button class="overlay-close" data-action="close-password" type="button" aria-label="Close" data-i18n-aria-label="Close">×</button>
+          </div>
+          <div id="password-error" role="alert" hidden data-i18n="Incorrect password.">Incorrect password.</div>
+          <label class="settings-row"><span data-i18n="Password">Password</span>
+            <input id="password-input" type="password" placeholder="••••••••" data-i18n-placeholder="Password" autocomplete="new-password" aria-label="Password" data-i18n-aria-label="Password" />
+          </label>
+          <div class="details-actions">
+            <button class="button button-secondary button-small" data-action="close-password" type="button" data-i18n="Cancel">Cancel</button>
+            <button class="button button-primary button-small" data-action="confirm-password" type="button" data-i18n="Unlock">Unlock</button>
+          </div>
         </section>
       </div>
       <div class="overlay" id="stats-overlay" hidden>

@@ -70,6 +70,8 @@ type Account = {
   currentTrackId: string | null;
   playbackPosition: { trackId: string; position: number } | null;
   settings: AccountSettings;
+  passwordHash?: string;
+  passwordSalt?: string;
 };
 
 declare global {
@@ -106,8 +108,92 @@ const playbackPositionStorageKey = "prpl3-playback-position";
 // O7: restoreBackup writes in chunks so a large backup never blocks a single
 // IDB transaction and stays under per-transaction byte limits.
 const restoreChunkSize = 50;
+// Local-only password hashing (offline-first, no server, zero plaintext secrets).
+// PBKDF2-SHA-256 with a random 16-byte salt per account.
+const passwordIterations = 210_000;
+const passwordSaltLength = 16;
+const passwordMinLength = 8;
+const passwordMaxLength = 128;
+
 let databaseConnection: IDBDatabase | null = null;
 let databasePromise: Promise<IDBDatabase> | null = null;
+
+function arrayBufferToHex(buffer: Uint8Array): string {
+  return [...buffer]
+    .map((byte) => byte.toString(16).padStart(2, "0"))
+    .join("");
+}
+
+async function deriveKeyMaterial(password: string, salt: BufferSource): Promise<Uint8Array> {
+  const keyMaterial = await crypto.subtle.importKey(
+    "raw",
+    new TextEncoder().encode(password),
+    "PBKDF2",
+    false,
+    ["deriveKey"],
+  );
+  return crypto.subtle
+    .deriveKey(
+      {
+        name: "PBKDF2",
+        salt,
+        iterations: passwordIterations,
+        hash: "SHA-256",
+      },
+      keyMaterial,
+      { name: "AES-GCM", length: 256 },
+      false,
+      ["encrypt"],
+    )
+    .then(async (key) => new Uint8Array(await crypto.subtle.exportKey("raw", key)));
+}
+
+async function hashPassword(password: string): Promise<{ salt: string; hash: string }> {
+  const salt = crypto.getRandomValues(new Uint8Array(passwordSaltLength));
+  const hash = await deriveKeyMaterial(password, salt);
+  return { salt: arrayBufferToHex(salt), hash: arrayBufferToHex(hash) };
+}
+
+async function verifyPassword(storedHash: string, storedSalt: string, password: string): Promise<boolean> {
+  const salt = new Uint8Array(storedSalt.match(/.{1,2}/g)!.map((byte) => parseInt(byte, 16)));
+  const hash = await deriveKeyMaterial(password, salt);
+  const expected = new Uint8Array(storedHash.match(/.{1,2}/g)!.map((byte) => parseInt(byte, 16)));
+  if (hash.byteLength !== expected.byteLength) return false;
+  // Constant-time comparison.
+  let difference = 0;
+  for (let i = 0; i < hash.byteLength; i++) difference |= hash[i]! ^ expected[i]!;
+  return difference === 0;
+}
+
+function validatePassword(password: string): string | null {
+  if (!password) return t("Password is required.");
+  if (password.length < passwordMinLength) return t("Password must be at least 8 characters.");
+  if (password.length > passwordMaxLength) return t("Password is too long (max 128 characters).");
+  return null;
+}
+
+async function setPassword(accountId: string, password: string): Promise<void> {
+  const account = accounts.find((item) => item.id === accountId);
+  if (!account) throw new Error(t("Account not found."));
+  const passwordError = validatePassword(password);
+  if (passwordError) throw new Error(passwordError);
+  const { salt, hash } = await hashPassword(password);
+  account.passwordSalt = salt;
+  account.passwordHash = hash;
+  accounts = accounts.map((item) => (item.id === accountId ? account : item));
+  await saveAccount(account);
+}
+
+async function verifyAccountPassword(account: Account, password: string): Promise<boolean> {
+  if (!account.passwordHash || !account.passwordSalt) return false;
+  return verifyPassword(account.passwordHash, account.passwordSalt, password);
+}
+
+/** Returns true if the account currently has no password set (open account). */
+function accountHasNoPassword(account: Account): boolean {
+  return !account.passwordHash;
+}
+
 const app = document.querySelector<HTMLDivElement>("#app")!;
 const grid = document.querySelector<HTMLDivElement>("#track-grid")!;
 const player = document.querySelector<HTMLElement>("#player")!;
@@ -121,6 +207,10 @@ const settingsOverlay = document.querySelector<HTMLDivElement>("#settings-overla
 const statsOverlay = document.querySelector<HTMLDivElement>("#stats-overlay")!;
 const collectionsOverlay = document.querySelector<HTMLDivElement>("#collections-overlay")!;
 const backupInput = document.querySelector<HTMLInputElement>("#backup-input")!;
+const passwordOverlay = document.querySelector<HTMLDivElement>("#password-overlay")!;
+const passwordOverlaySheet = document.querySelector<HTMLElement>(".password-sheet")!;
+const passwordError = document.querySelector<HTMLDivElement>("#password-error")!;
+const passwordInput = document.querySelector<HTMLInputElement>("#password-input")!;
 const storedLanguage = localStorage.getItem("prpl3-language");
 const deviceLanguage = navigator.language.toLocaleLowerCase();
 let language: AppLanguage = storedLanguage === "en" || storedLanguage === "tr"
@@ -398,6 +488,8 @@ async function saveCurrentAccountState(): Promise<void> {
       ? { trackId: currentTrackId, position: audio.currentTime }
       : null,
     settings: captureAccountSettings(),
+    passwordHash: currentAccount.passwordHash,
+    passwordSalt: currentAccount.passwordSalt,
   };
   accounts = accounts.map((account) => account.id === updated.id ? updated : account);
   await saveAccount(updated);
@@ -406,7 +498,7 @@ async function saveCurrentAccountState(): Promise<void> {
   }
 }
 
-async function createAccount(username: string): Promise<Account> {
+async function createAccount(username: string, password?: string): Promise<Account> {
   const existing = accounts.find((account) => account.username.toLocaleLowerCase() === username.toLocaleLowerCase());
   if (existing) throw new Error(t("An account with that name already exists."));
   const account: Account = {
@@ -420,6 +512,13 @@ async function createAccount(username: string): Promise<Account> {
     playbackPosition: null,
     settings: {},
   };
+  if (password) {
+    const passwordError = validatePassword(password);
+    if (passwordError) throw new Error(passwordError);
+    const { salt, hash } = await hashPassword(password);
+    account.passwordSalt = salt;
+    account.passwordHash = hash;
+  }
   accounts = [...accounts, account];
   await saveAccount(account);
   localStorage.setItem(currentAccountKey, account.id);
@@ -431,6 +530,10 @@ async function createAccount(username: string): Promise<Account> {
 async function switchAccount(accountId: string): Promise<void> {
   const account = accounts.find((item) => item.id === accountId);
   if (!account || account === currentAccount) return;
+  if (account.passwordHash && !account.passwordSalt) {
+    // Inconsistent stored state — treat as unverifiable; require a password to be set first.
+    throw new Error(t("This account has no usable password. Set a password before switching to it."));
+  }
   await saveCurrentAccountState();
   currentAccount = account;
   localStorage.setItem(currentAccountKey, account.id);
@@ -441,6 +544,23 @@ async function switchAccount(accountId: string): Promise<void> {
   renderPlayer();
   renderCollections();
   showToast(t("Switched to account {username}.", { username: account.username }));
+}
+
+/** Unlocks a password-protected account before switching to it. Shows an inline prompt. */
+async function unlockAndSwitch(accountId: string): Promise<void> {
+  const account = accounts.find((item) => item.id === accountId);
+  if (!account) return;
+  if (!account.passwordHash) {
+    await switchAccount(accountId);
+    return;
+  }
+  const password = prompt(t("Enter the password for “{username}.”", { username: account.username }));
+  if (password === null) return; // user cancelled
+  if (!(await verifyAccountPassword(account, password))) {
+    showToast(t("Incorrect password."), true);
+    return;
+  }
+  await switchAccount(accountId);
 }
 
 async function deleteAccount(accountId: string): Promise<void> {
@@ -498,6 +618,7 @@ function renderSettings(): void {
   document.querySelector<HTMLInputElement>("#reduce-motion-toggle")!.checked = reduceMotion;
   document.querySelector<HTMLInputElement>("#high-contrast-toggle")!.checked = highContrast;
   void renderAccountsDropdown();
+  void renderPasswordButtons();
 }
 
 function renderAccountsDropdown(): void {
@@ -512,6 +633,21 @@ function renderAccountsDropdown(): void {
   if (currentValue && [...select.options].some((option) => option.value === currentValue)) {
     select.value = currentValue;
   }
+}
+
+function renderPasswordButtons(): void {
+  const account = currentAccount;
+  const hasPassword = account ? !accountHasNoPassword(account) : false;
+  const setButton = document.querySelector<HTMLButtonElement>("#set-password-button");
+  const changeButton = document.querySelector<HTMLButtonElement>("#change-password-button");
+  if (!setButton || !changeButton) return;
+  if (!account) {
+    setButton.hidden = true;
+    changeButton.hidden = true;
+    return;
+  }
+  setButton.hidden = hasPassword;
+  changeButton.hidden = !hasPassword;
 }
 
 function persistPlaybackPosition(force = false): void {
@@ -2105,6 +2241,21 @@ function closeOverlay(overlay: HTMLElement): void {
   updateOverlayState();
 }
 
+function openPassword(): void {
+  passwordOverlay.hidden = false;
+  updateOverlayState();
+  passwordInput.value = "";
+  passwordError.hidden = true;
+  void passwordInput.focus();
+}
+
+function closePassword(): void {
+  passwordOverlay.hidden = true;
+  updateOverlayState();
+  passwordInput.value = "";
+  passwordError.hidden = true;
+}
+
 let trackMenuTouchStart: { x: number; y: number; scrollTop: number } | null = null;
 
 nowPlayingSheet.addEventListener("touchstart", (event) => {
@@ -2357,7 +2508,7 @@ function previousTrack(): void {
   void playTrack(previous.id);
 }
 
-app.addEventListener("click", (event) => {
+app.addEventListener("click", async (event) => {
   const button = (event.target as HTMLElement).closest<HTMLButtonElement>("[data-action]");
   if (!button) return;
 
@@ -2371,6 +2522,28 @@ app.addEventListener("click", (event) => {
   if (action === "close-stats") closeOverlay(statsOverlay);
   if (action === "open-collections") openCollections();
   if (action === "close-collections") closeOverlay(collectionsOverlay);
+  if (action === "close-password") closePassword();
+  if (action === "confirm-password") {
+    const password = passwordInput.value;
+    const account = currentAccount;
+    if (!account || !account.passwordHash) {
+      closePassword();
+      return;
+    }
+    void verifyAccountPassword(account, password).then((ok) => {
+      if (ok) {
+        void switchAccount(account.id);
+        closePassword();
+      } else {
+        passwordError.textContent = t("Incorrect password.");
+        passwordError.hidden = false;
+        passwordInput.value = "";
+        void passwordInput.focus();
+      }
+    }).catch((error: unknown) => {
+      showToast(t("Couldn't verify password: {error}", { error: localizedError(error, "storage error") }), true);
+    });
+  }
   if (action === "play" && id) void playTrack(id);
   if (action === "toggle-favorite" && id) void toggleFavorite(id).catch((error: unknown) => {
     showToast(t("Couldn't update favorites: {error}", { error: localizedError(error, "storage error") }), true);
@@ -2427,6 +2600,7 @@ app.addEventListener("click", (event) => {
     }).finally(() => {
       input.value = "";
       void renderAccountsDropdown();
+      void renderPasswordButtons();
     });
   }
   if (action === "delete-account" && currentAccount) {
@@ -2434,7 +2608,34 @@ app.addEventListener("click", (event) => {
       showToast(t("Couldn't delete account: {error}", { error: localizedError(error, "storage error") }), true);
     });
   }
-  if (action === "switch-account" && id) void switchAccount(id);
+  if (action === "set-password" && currentAccount) {
+    openPassword();
+    return;
+  }
+  if (action === "change-password" && currentAccount) {
+    const password = prompt(t("Enter your current password."));
+    if (password === null) return;
+    if (!currentAccount.passwordHash || !(await verifyAccountPassword(currentAccount, password))) {
+      showToast(t("Incorrect password."), true);
+      return;
+    }
+    const newPassword = prompt(t("Enter the new password."));
+    if (newPassword === null) return;
+    const validationError = validatePassword(newPassword);
+    if (validationError) {
+      showToast(validationError, true);
+      return;
+    }
+    void setPassword(currentAccount.id, newPassword).then(() => {
+      showToast(t("Password updated."));
+      renderSettings();
+    }).catch((error: unknown) => {
+      showToast(t("Couldn't set password: {error}", { error: localizedError(error, "storage error") }), true);
+    });
+  }
+  if (action === "switch-account" && id) void unlockAndSwitch(id).catch((error: unknown) => {
+    showToast(t("Couldn't switch account: {error}", { error: localizedError(error, "storage error") }), true);
+  });
   if (action === "toggle-play") {
     if (currentTrackId) void playTrack(currentTrackId);
   }
@@ -2569,7 +2770,7 @@ settingsOverlay.addEventListener("change", (event) => {
     showToast(t("{theme} theme applied.", { theme: target.options[target.selectedIndex].text }));
   }
   if (target instanceof HTMLSelectElement && target.id === "account-select") {
-    void switchAccount(target.value).catch((error: unknown) => {
+    void unlockAndSwitch(target.value).catch((error: unknown) => {
       showToast(t("Couldn't switch account: {error}", { error: localizedError(error, "storage error") }), true);
     });
   }
