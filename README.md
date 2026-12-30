@@ -25,7 +25,7 @@ A lightweight Android music player for your own audio files. (No self-hosting th
   - iTunes Search API metadata lookup (exact title match only; nothing uploaded)
   - Listening time tracked by day, artist, album; monthly/yearly totals
 
-  Accounts & security (v3.0.1)
+  Accounts & security (v3.0.0)
   - Multiple offline accounts, each isolated: settings, playlists, queue, playback position
   - Optional per-account passwords — Web Crypto PBKDF2-SHA-256 (210k iterations, per-account 16-byte random salt)
   - Zero plaintext password storage anywhere
