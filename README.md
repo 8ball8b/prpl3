@@ -10,8 +10,8 @@ A lightweight Android music player for your own audio files. (No self-hosting th
   - Offline-first IndexedDB storage (prpl3-library v4), no server dependency
   - Playlists, favorites, and queue persisted between launches
   - Library sort: recently added, title, artist, album, most played, favorites first
-  - Shuffle, repeat, editable A–B loop points (saved per track)
-  - Gapless transitions, optional crossfade, sleep timer, dynamic volume compression
+  - Shuffle, repeat, editable A–B loop points (basically loopy loop just like in spicetify) (saved per track)
+  - Gapless transitions, optional crossfade, sleep timer, dynamic volume compression 
   - Restore last track and paused position on relaunch
   - Android background playback + media controls (Media Session plugin); portrait lock
 
@@ -62,6 +62,8 @@ Listening totals for tracks still in the library are grouped using their current
 - Node.js 24+
 - Rust stable with the `wasm32-unknown-unknown` target
 - JDK 21 and Android SDK (platform 37, build-tools 36)
+
+for the devs:
 
 ## Run in a browser
 
